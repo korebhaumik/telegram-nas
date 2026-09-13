@@ -11,6 +11,7 @@ import JsonViewer from "./JsonViewer";
 import MarkdownViewer from "./MarkdownViewer";
 import ImageViewer from "./ImageViewer";
 import PdfViewer from "./PdfViewer";
+import AudioViewer from "./AudioViewer";
 
 interface MediaViewerModalProps {
   item: FileNode | null;
@@ -83,7 +84,7 @@ export default function MediaViewerModal({ item, onClose }: MediaViewerModalProp
         onClick={onClose}
       />
 
-      <div className="relative w-full max-w-5xl h-[92vh] max-h-[92vh] flex flex-col rounded-2xl glass-panel shadow-2xl border border-white/10 overflow-hidden z-10 animate-in zoom-in-95 duration-200">
+      <div className={`relative w-full ${isAudio ? "max-w-lg max-h-[92vh]" : "max-w-5xl h-[92vh] max-h-[92vh]"} flex flex-col rounded-2xl glass-panel shadow-2xl border border-white/10 overflow-hidden z-10 animate-in zoom-in-95 duration-200`}>
         {/* Header */}
         <div className="px-3.5 sm:px-5 py-2.5 sm:py-3 bg-neutral-900/85 border-b border-white/5 flex items-center justify-between shrink-0 gap-2">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0 pr-2">
@@ -173,24 +174,11 @@ export default function MediaViewerModal({ item, onClose }: MediaViewerModalProp
               </video>
             </div>
           ) : isAudio ? (
-            <div className="flex-1 flex items-center justify-center p-4">
-              <div className="w-full max-w-lg p-8 rounded-2xl bg-neutral-900/60 border border-white/5 flex flex-col items-center text-center">
-                <div className="w-16 h-16 rounded-2xl bg-fuchsia-500/10 border border-fuchsia-500/20 flex items-center justify-center text-fuchsia-400 mb-6 shadow-[0_0_30px_rgba(217,70,239,0.2)]">
-                  <Music className="w-8 h-8" />
-                </div>
-                <h4 className="text-sm font-semibold text-white mb-1 truncate max-w-xs">{item.name}</h4>
-                <p className="text-xs text-neutral-400 mb-6 font-mono">{formatBytes(item.size)}</p>
-                <audio
-                  controls
-                  autoPlay
-                  onError={() => setPreviewError("Audio playback failed: Could not decrypt audio stream.")}
-                  className="w-full"
-                >
-                  <source src={getStreamUrl(item.id)} type={mime || "audio/mpeg"} />
-                  Your browser does not support audio playback.
-                </audio>
-              </div>
-            </div>
+            <AudioViewer
+              item={item}
+              streamUrl={getStreamUrl(item.id)}
+              onError={(msg) => setPreviewError(msg)}
+            />
           ) : isImage ? (
             <ImageViewer
               src={getPreviewUrl(item.id)}
