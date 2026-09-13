@@ -17,6 +17,7 @@ export default function TrashPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [deleteTarget, setDeleteTarget] = useState<{ item: FileNode; permanent: boolean } | null>(null);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   const loadTrash = useCallback(async () => {
     setLoading(true);
@@ -74,7 +75,10 @@ export default function TrashPage() {
 
   return (
     <div className="flex w-full h-screen overflow-hidden bg-[#08090d]">
-      <Sidebar />
+      <Sidebar
+        mobileOpen={mobileSidebarOpen}
+        onCloseMobile={() => setMobileSidebarOpen(false)}
+      />
 
       <div className="flex-1 flex flex-col h-screen overflow-hidden">
         <Header
@@ -87,6 +91,7 @@ export default function TrashPage() {
           onOpenNewFolderModal={() => {}}
           onFilesSelected={() => {}}
           isTrashView={true}
+          onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
         />
 
         <main className="flex-1 overflow-y-auto relative">

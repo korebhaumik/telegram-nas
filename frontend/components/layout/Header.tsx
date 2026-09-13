@@ -8,8 +8,9 @@ import {
   List, 
   Search, 
   X, 
-  ChevronRight,
-  Home
+  ChevronRight, 
+  Home,
+  Menu
 } from "lucide-react";
 import { BreadcrumbItem } from "@/lib/types";
 
@@ -23,6 +24,7 @@ interface HeaderProps {
   onOpenNewFolderModal: () => void;
   onFilesSelected: (files: File[]) => void;
   isTrashView?: boolean;
+  onOpenMobileSidebar?: () => void;
 }
 
 export default function Header({
@@ -35,6 +37,7 @@ export default function Header({
   onOpenNewFolderModal,
   onFilesSelected,
   isTrashView = false,
+  onOpenMobileSidebar,
 }: HeaderProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -46,32 +49,43 @@ export default function Header({
   };
 
   return (
-    <header className="h-16 px-6 flex items-center justify-between border-b border-white/5 bg-neutral-950/40 backdrop-blur-md sticky top-0 z-20">
-      {/* Left: Breadcrumb Trail Pill */}
-      <div className="flex items-center gap-1.5 overflow-x-auto py-1">
+    <header className="h-16 px-3 sm:px-6 flex items-center justify-between border-b border-white/5 bg-neutral-950/40 backdrop-blur-md sticky top-0 z-20 gap-2">
+      {/* Left: Mobile Hamburger & Breadcrumb Trail Pill */}
+      <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto py-1 scrollbar-none">
+        {onOpenMobileSidebar && (
+          <button
+            type="button"
+            onClick={onOpenMobileSidebar}
+            className="md:hidden p-1.5 -ml-1 rounded-lg text-neutral-400 hover:text-white hover:bg-white/5 transition-colors shrink-0"
+            title="Open Menu"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+        )}
+
         {isTrashView ? (
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/20 text-xs font-medium text-rose-400">
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/20 text-xs font-medium text-rose-400 shrink-0">
             <span>🗑️ Trash Bin</span>
           </div>
         ) : (
-          <nav className="flex items-center gap-1 text-xs">
+          <nav className="flex items-center gap-1 text-xs whitespace-nowrap">
             <button
               onClick={() => onNavigate("/")}
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-neutral-400 hover:text-neutral-100 hover:bg-white/[0.04] transition-all font-medium"
+              className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg text-neutral-400 hover:text-neutral-100 hover:bg-white/[0.04] transition-all font-medium shrink-0"
             >
               <Home className="w-3.5 h-3.5" />
-              <span>Root</span>
+              <span className="hidden sm:inline">Root</span>
             </button>
 
             {breadcrumbs &&
               breadcrumbs
                 .filter((crumb) => crumb.path !== "/")
-                .map((crumb, idx) => (
+                .map((crumb) => (
                   <React.Fragment key={crumb.path}>
                     <ChevronRight className="w-3.5 h-3.5 text-neutral-600 shrink-0" />
                     <button
                       onClick={() => onNavigate(crumb.path)}
-                      className="px-2.5 py-1.5 rounded-lg text-neutral-300 hover:text-white hover:bg-white/[0.04] transition-all font-medium truncate max-w-[160px]"
+                      className="px-2 sm:px-2.5 py-1.5 rounded-lg text-neutral-300 hover:text-white hover:bg-white/[0.04] transition-all font-medium truncate max-w-[100px] sm:max-w-[160px]"
                       title={crumb.name}
                     >
                       {crumb.name}
@@ -83,16 +97,16 @@ export default function Header({
       </div>
 
       {/* Right: Actions (Search, New Folder, Upload, View Switcher) */}
-      <div className="flex items-center gap-2.5 shrink-0">
+      <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
         {/* Search Bar */}
         <div className="relative flex items-center">
-          <Search className="w-3.5 h-3.5 text-neutral-500 absolute left-3 pointer-events-none" />
+          <Search className="w-3.5 h-3.5 text-neutral-500 absolute left-2.5 pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Search vault..."
-            className="w-48 focus:w-64 transition-all duration-200 pl-8 pr-7 py-1.5 text-xs rounded-lg bg-neutral-900/60 border border-white/5 text-neutral-200 placeholder-neutral-500 focus:outline-none focus:border-cyan-500/40 focus:ring-1 focus:ring-cyan-500/40"
+            placeholder="Search..."
+            className="w-24 sm:w-40 md:w-48 focus:w-36 sm:focus:w-56 md:focus:w-64 transition-all duration-200 pl-7 sm:pl-8 pr-6 sm:pr-7 py-1.5 text-xs rounded-lg bg-neutral-900/60 border border-white/5 text-neutral-200 placeholder-neutral-500 focus:outline-none focus:border-cyan-500/40 focus:ring-1 focus:ring-cyan-500/40"
           />
           {searchQuery && (
             <button
@@ -109,19 +123,22 @@ export default function Header({
             {/* New Folder Button */}
             <button
               onClick={onOpenNewFolderModal}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-300 hover:text-white bg-neutral-900/50 hover:bg-neutral-800/80 border border-white/5 transition-all"
+              className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-300 hover:text-white bg-neutral-900/50 hover:bg-neutral-800/80 border border-white/5 transition-all"
+              title="Create new folder"
             >
               <FolderPlus className="w-3.5 h-3.5 text-neutral-400" />
-              <span>+ Folder</span>
+              <span className="hidden sm:inline">+ Folder</span>
+              <span className="sm:hidden font-semibold">+</span>
             </button>
 
             {/* Upload Button */}
             <button
               onClick={() => fileInputRef.current?.click()}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium text-black bg-gradient-to-r from-cyan-400 to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 transition-all shadow-[0_0_15px_rgba(6,182,212,0.35)] cursor-pointer"
+              className="flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-medium text-black bg-gradient-to-r from-cyan-400 to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 transition-all shadow-[0_0_15px_rgba(6,182,212,0.35)] cursor-pointer"
+              title="Upload files"
             >
               <UploadCloud className="w-3.5 h-3.5 text-black" />
-              <span>Upload</span>
+              <span className="hidden sm:inline">Upload</span>
             </button>
 
             <input

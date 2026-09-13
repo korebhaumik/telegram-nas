@@ -37,6 +37,7 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [storageRefreshTrigger, setStorageRefreshTrigger] = useState(0);
   const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   // Modals state
   const [previewItem, setPreviewItem] = useState<FileNode | null>(null);
@@ -138,11 +139,13 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
 
   return (
     <div className="flex w-full h-screen overflow-hidden bg-[#08090d]">
-      {/* Sidebar */}
+      {/* Sidebar Navigation */}
       <Sidebar
         currentPath={currentPath}
         onNavigate={handleNavigate}
         storageRefreshTrigger={storageRefreshTrigger}
+        mobileOpen={mobileSidebarOpen}
+        onCloseMobile={() => setMobileSidebarOpen(false)}
       />
 
       {/* Main Workspace Content */}
@@ -156,6 +159,7 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
           onViewModeChange={setViewMode}
           onOpenNewFolderModal={() => setIsNewFolderOpen(true)}
           onFilesSelected={addFiles}
+          onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
         />
 
         <main className="flex-1 overflow-y-auto relative">

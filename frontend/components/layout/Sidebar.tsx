@@ -14,7 +14,8 @@ import {
   Check, 
   Layers,
   Server,
-  Settings2
+  Settings2,
+  X
 } from "lucide-react";
 import { formatBytes } from "@/lib/utils";
 import { fetchSystemStats, getEffectiveApiUrl, isCustomServerUrlSet } from "@/lib/api";
@@ -25,9 +26,17 @@ interface SidebarProps {
   currentPath?: string;
   onNavigate?: (path: string) => void;
   storageRefreshTrigger?: number;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
 }
 
-export default function Sidebar({ currentPath = "/", onNavigate, storageRefreshTrigger = 0 }: SidebarProps) {
+export default function Sidebar({ 
+  currentPath = "/", 
+  onNavigate, 
+  storageRefreshTrigger = 0,
+  mobileOpen = false,
+  onCloseMobile
+}: SidebarProps) {
   const pathname = usePathname();
   const [stats, setStats] = useState<SystemStatsResponse | null>(null);
   const [copied, setCopied] = useState(false);
@@ -63,6 +72,11 @@ export default function Sidebar({ currentPath = "/", onNavigate, storageRefreshT
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const handleLinkClick = (path?: string) => {
+    if (path && onNavigate) onNavigate(path);
+    if (onCloseMobile) onCloseMobile();
+  };
+
   const isAllFiles = pathname === "/" && currentPath !== "/Inbox";
   const isInbox = pathname === "/inbox" || (pathname === "/" && currentPath === "/Inbox");
   const isTrash = pathname === "/trash";
@@ -74,79 +88,103 @@ export default function Sidebar({ currentPath = "/", onNavigate, storageRefreshT
   const webdavPort = stats?.config?.webdav_port || 8081;
 
   return (
-    <aside className="w-64 h-screen flex flex-col justify-between p-4 glass-panel border-r border-white/5 select-none relative z-10">
-      {/* Brand Header */}
-      <div>
-        <div className="flex items-center gap-3 px-2 py-3 mb-6">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-cyan-500/20 via-emerald-500/20 to-indigo-500/20 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shadow-[0_0_20px_rgba(6,182,212,0.2)]">
-            <ShieldCheck className="w-5 h-5" />
-          </div>
-          <div>
-            <h1 className="font-semibold tracking-tight text-white flex items-center gap-1.5 text-base">
-              Telegram<span className="text-cyan-400">NAS</span>
-            </h1>
-            <div className="flex items-center gap-1.5 mt-0.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-              <span className="text-[10px] text-neutral-400 font-medium tracking-wide uppercase">
-                AES-256 Encrypted
-              </span>
+    <>
+      {/* Mobile Backdrop */}
+      {mobileOpen && (
+        <div 
+          className="fixed inset-0 z-40 bg-black/75 backdrop-blur-sm md:hidden animate-in fade-in duration-200"
+          onClick={onCloseMobile}
+        />
+      )}
+
+      <aside className={`fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] md:relative md:w-64 h-screen flex flex-col justify-between p-4 glass-panel border-r border-white/5 select-none transition-transform duration-300 ease-in-out bg-[#0c0d14]/95 md:bg-transparent ${
+        mobileOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full md:translate-x-0"
+      }`}>
+        {/* Brand Header */}
+        <div>
+          <div className="flex items-center justify-between px-2 py-3 mb-6">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-cyan-500/20 via-emerald-500/20 to-indigo-500/20 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shadow-[0_0_20px_rgba(6,182,212,0.2)]">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h1 className="font-semibold tracking-tight text-white flex items-center gap-1.5 text-base">
+                  Telegram<span className="text-cyan-400">NAS</span>
+                </h1>
+                <div className="flex items-center gap-1.5 mt-0.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                  <span className="text-[10px] text-neutral-400 font-medium tracking-wide uppercase">
+                    AES-256 Encrypted
+                  </span>
+                </div>
+              </div>
             </div>
+
+            {/* Mobile Close Button */}
+            <button
+              onClick={onCloseMobile}
+              className="md:hidden p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-white/5 transition-colors"
+              title="Close Menu"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
+
+          {/* Navigation Items */}
+          <nav className="space-y-1">
+            <Link
+              href="/"
+              onClick={() => handleLinkClick("/")}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${
+                isAllFiles 
+                  ? "bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 shadow-[0_0_15px_rgba(6,182,212,0.1)]" 
+                  : "text-neutral-400 hover:text-neutral-200 hover:bg-white/[0.03]"
+              }`}
+            >
+              <Folder className={`w-4 h-4 ${isAllFiles ? "text-cyan-400" : "text-neutral-400"}`} />
+              <span>All Files</span>
+            </Link>
+
+            <Link
+              href="/inbox"
+              onClick={() => handleLinkClick("/Inbox")}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${
+                isInbox 
+                  ? "bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 shadow-[0_0_15px_rgba(6,182,212,0.1)]" 
+                  : "text-neutral-400 hover:text-neutral-200 hover:bg-white/[0.03]"
+              }`}
+            >
+              <Inbox className={`w-4 h-4 ${isInbox ? "text-cyan-400" : "text-neutral-400"}`} />
+              <span>Inbox</span>
+            </Link>
+
+            <Link
+              href="/trash"
+              onClick={() => handleLinkClick()}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${
+                isTrash 
+                  ? "bg-rose-500/10 text-rose-400 border border-rose-500/20 shadow-[0_0_15px_rgba(244,63,94,0.1)]" 
+                  : "text-neutral-400 hover:text-neutral-200 hover:bg-white/[0.03]"
+              }`}
+            >
+              <Trash2 className={`w-4 h-4 ${isTrash ? "text-rose-400" : "text-neutral-400"}`} />
+              <span>Trash Bin</span>
+            </Link>
+
+            <Link
+              href="/system"
+              onClick={() => handleLinkClick()}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${
+                isSystem 
+                  ? "bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 shadow-[0_0_15px_rgba(99,102,241,0.1)]" 
+                  : "text-neutral-400 hover:text-neutral-200 hover:bg-white/[0.03]"
+              }`}
+            >
+              <Activity className={`w-4 h-4 ${isSystem ? "text-indigo-400" : "text-neutral-400"}`} />
+              <span>System Telemetry</span>
+            </Link>
+          </nav>
         </div>
-
-        {/* Navigation Items */}
-        <nav className="space-y-1">
-          <Link
-            href="/"
-            onClick={() => onNavigate ? onNavigate("/") : null}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${
-              isAllFiles 
-                ? "bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 shadow-[0_0_15px_rgba(6,182,212,0.1)]" 
-                : "text-neutral-400 hover:text-neutral-200 hover:bg-white/[0.03]"
-            }`}
-          >
-            <Folder className={`w-4 h-4 ${isAllFiles ? "text-cyan-400" : "text-neutral-400"}`} />
-            <span>All Files</span>
-          </Link>
-
-          <Link
-            href="/inbox"
-            onClick={() => onNavigate ? onNavigate("/Inbox") : null}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${
-              isInbox 
-                ? "bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 shadow-[0_0_15px_rgba(6,182,212,0.1)]" 
-                : "text-neutral-400 hover:text-neutral-200 hover:bg-white/[0.03]"
-            }`}
-          >
-            <Inbox className={`w-4 h-4 ${isInbox ? "text-cyan-400" : "text-neutral-400"}`} />
-            <span>Inbox</span>
-          </Link>
-
-          <Link
-            href="/trash"
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${
-              isTrash 
-                ? "bg-rose-500/10 text-rose-400 border border-rose-500/20 shadow-[0_0_15px_rgba(244,63,94,0.1)]" 
-                : "text-neutral-400 hover:text-neutral-200 hover:bg-white/[0.03]"
-            }`}
-          >
-            <Trash2 className={`w-4 h-4 ${isTrash ? "text-rose-400" : "text-neutral-400"}`} />
-            <span>Trash Bin</span>
-          </Link>
-
-          <Link
-            href="/system"
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${
-              isSystem 
-                ? "bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 shadow-[0_0_15px_rgba(99,102,241,0.1)]" 
-                : "text-neutral-400 hover:text-neutral-200 hover:bg-white/[0.03]"
-            }`}
-          >
-            <Activity className={`w-4 h-4 ${isSystem ? "text-indigo-400" : "text-neutral-400"}`} />
-            <span>System Telemetry</span>
-          </Link>
-        </nav>
-      </div>
 
       {/* Sidebar Footer */}
       <div className="space-y-3 pt-4 border-t border-white/5">
@@ -225,12 +263,13 @@ export default function Sidebar({ currentPath = "/", onNavigate, storageRefreshT
           </button>
         </div>
       </div>
-
-      <ServerConnectModal 
-        isOpen={isConnectModalOpen}
-        onClose={() => setIsConnectModalOpen(false)}
-        onConnected={loadStats}
-      />
     </aside>
-  );
+
+    <ServerConnectModal 
+      isOpen={isConnectModalOpen}
+      onClose={() => setIsConnectModalOpen(false)}
+      onConnected={loadStats}
+    />
+  </>
+);
 }

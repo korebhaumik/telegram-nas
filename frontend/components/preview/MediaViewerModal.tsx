@@ -75,49 +75,50 @@ export default function MediaViewerModal({ item, onClose }: MediaViewerModalProp
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-xl animate-in fade-in duration-200">
       <div 
         className="fixed inset-0"
         onClick={onClose}
       />
 
-      <div className="relative w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl glass-panel shadow-2xl border border-white/10 overflow-hidden z-10 animate-in zoom-in-95 duration-200">
+      <div className="relative w-full max-w-4xl max-h-[92vh] flex flex-col rounded-2xl glass-panel shadow-2xl border border-white/10 overflow-hidden z-10 animate-in zoom-in-95 duration-200">
         {/* Header */}
-        <div className="px-5 py-3.5 bg-neutral-900/80 border-b border-white/5 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-3 min-w-0 pr-4">
-            <h3 className="text-sm font-semibold text-neutral-100 truncate" title={item.name}>
+        <div className="px-3.5 sm:px-5 py-2.5 sm:py-3.5 bg-neutral-900/80 border-b border-white/5 flex items-center justify-between shrink-0 gap-2">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 pr-2">
+            <h3 className="text-xs sm:text-sm font-semibold text-neutral-100 truncate max-w-[130px] sm:max-w-xs md:max-w-md" title={item.name}>
               {item.name}
             </h3>
-            <span className="text-[11px] font-mono text-neutral-400 shrink-0">
+            <span className="text-[10px] sm:text-[11px] font-mono text-neutral-400 shrink-0">
               {formatBytes(item.size)}
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {textContent && (
               <button
                 onClick={copyText}
-                className="flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-lg bg-neutral-800 text-neutral-300 hover:text-white hover:bg-neutral-700 transition-colors"
+                className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 text-xs rounded-lg bg-neutral-800 text-neutral-300 hover:text-white hover:bg-neutral-700 transition-colors"
                 title="Copy contents"
               >
                 {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copied ? "Copied" : "Copy"}</span>
+                <span className="hidden sm:inline">{copied ? "Copied" : "Copy"}</span>
               </button>
             )}
 
             <a
               href={getDownloadUrl(item.id)}
               download
-              className="flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-lg bg-cyan-500/10 text-cyan-400 hover:bg-cyan-500/20 transition-colors border border-cyan-500/20"
+              className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 text-xs rounded-lg bg-cyan-500/10 text-cyan-400 hover:bg-cyan-500/20 transition-colors border border-cyan-500/20"
               title="Download file"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Download</span>
+              <span className="hidden sm:inline">Download</span>
             </a>
 
             <button
               onClick={onClose}
-              className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-white/10 transition-colors"
+              className="p-1 sm:p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-white/10 transition-colors"
+              title="Close modal"
             >
               <X className="w-4 h-4" />
             </button>
