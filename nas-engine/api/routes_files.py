@@ -1,0 +1,351 @@
+import io
+import re
+import logging
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Request, Response, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy.ext.asyncio import AsyncSession
+from pydantic import BaseModel
+
+from config import settings
+from database.session import get_db
+from core.crypto import CryptoEngine, get_crypto_engine
+from core.chunker import FileChunker
+from core.cache import ChunkCacheManager
+from core.vfs import VirtualFileSystem, normalize_path
+from telegram_driver.client import TelegramStorageClient
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/files", tags=["files"])
+
+crypto_engine = get_crypto_engine()
+chunker = FileChunker(crypto_engine, chunk_size_bytes=settings.chunk_size_bytes)
+cache_mgr = ChunkCacheManager()
+vfs = VirtualFileSystem(crypto_engine)
+tg_client = TelegramStorageClient()
+
+
+class MkdirRequest(BaseModel):
+    path: str
+
+
+class RenameRequest(BaseModel):
+    node_id: int
+    new_name: str
+
+
+class MoveRequest(BaseModel):
+    node_id: int
+    target_dir_id: int
+
+
+OS_METADATA_FILES = {".DS_Store", ".localized", "Thumbs.db", "desktop.ini"}
+
+
+def is_metadata_file(name: str) -> bool:
+    """Checks if a file is an OS metadata file or macOS AppleDouble resource file."""
+    return name.startswith("._") or name in OS_METADATA_FILES
+
+
+@router.get("")
+async def list_files(
+    path: Optional[str] = "/",
+    parent_id: Optional[int] = None,
+    trash: bool = False,
+    include_hidden: bool = False,
+    db: AsyncSession = Depends(get_db),
+):
+    """Lists files and folders inside a given directory, along with breadcrumb trail."""
+    target_node = None
+    if parent_id is not None:
+        target_node = await vfs.get_node_by_id(db, parent_id)
+    else:
+        target_node = await vfs.get_node_by_path(db, path or "/")
+
+    if not target_node:
+        raise HTTPException(status_code=404, detail="Directory not found")
+
+    items = await vfs.list_directory(db, parent_id=target_node.id, include_trash=trash)
+    if not include_hidden:
+        items = [item for item in items if not is_metadata_file(item.name)]
+    breadcrumbs = await vfs.get_breadcrumbs(db, target_node.id)
+
+    return {
+        "current": target_node.to_dict(),
+        "breadcrumbs": breadcrumbs,
+        "items": [item.to_dict() for item in items],
+    }
+
+
+@router.get("/search")
+async def search_files(
+    q: str,
+    trash: bool = False,
+    include_hidden: bool = False,
+    db: AsyncSession = Depends(get_db),
+):
+    """Searches for files and folders by name."""
+    results = await vfs.search_nodes(db, query=q, is_trash=trash)
+    if not include_hidden:
+        results = [item for item in results if not is_metadata_file(item.name)]
+    return {"results": [item.to_dict() for item in results]}
+
+
+@router.post("/mkdir")
+async def create_directory(
+    req: MkdirRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Creates a new virtual directory."""
+    node = await vfs.create_directory(db, req.path)
+    return {"status": "success", "node": node.to_dict()}
+
+
+@router.post("/rename")
+async def rename_file(
+    req: RenameRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Renames a file or folder."""
+    node = await vfs.rename_node(db, req.node_id, req.new_name)
+    if not node:
+        raise HTTPException(status_code=400, detail="Cannot rename node")
+    return {"status": "success", "node": node.to_dict()}
+
+
+@router.post("/move")
+async def move_file(
+    req: MoveRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Moves a file or folder to a different directory."""
+    node = await vfs.move_node(db, req.node_id, req.target_dir_id)
+    if not node:
+        raise HTTPException(status_code=400, detail="Cannot move node")
+    return {"status": "success", "node": node.to_dict()}
+
+
+@router.delete("/{node_id}")
+async def delete_file(
+    node_id: int,
+    permanent: bool = False,
+    db: AsyncSession = Depends(get_db),
+):
+    """Deletes a file (moves to trash or purges permanently)."""
+    chunks_to_purge = await vfs.delete_node(db, node_id, permanent=permanent)
+    if permanent and chunks_to_purge:
+        # Delete chunks from Telegram storage channel
+        for chunk in chunks_to_purge:
+            if chunk.tg_message_id:
+                await tg_client.delete_message(chunk.tg_message_id)
+
+    return {"status": "success", "permanent": permanent}
+
+
+@router.post("/restore/{node_id}")
+async def restore_file(
+    node_id: int,
+    db: AsyncSession = Depends(get_db),
+):
+    """Restores an item from the trash."""
+    await vfs.restore_from_trash(db, node_id)
+    return {"status": "success"}
+
+
+@router.post("/upload")
+async def upload_file(
+    file: UploadFile = File(...),
+    parent_path: str = Form("/"),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Accepts an uploaded file, splits it into encrypted chunks,
+    uploads them to Telegram, and registers the node in the VFS.
+    """
+    file_key = CryptoEngine.generate_file_key()
+    filename = file.filename or "untitled"
+    mime_type = file.content_type or "application/octet-stream"
+
+    # Temporary buffer or spool for upload processing
+    file_bytes = await file.read()
+    file_size = len(file_bytes)
+
+    # 1. Register FileNode
+    file_node = await vfs.create_file_node(
+        session=db,
+        parent_path=parent_path,
+        filename=filename,
+        size=file_size,
+        mime_type=mime_type,
+        file_key=file_key,
+    )
+
+    # 2. Chunk & Encrypt
+    stream = io.BytesIO(file_bytes)
+    overall_hash = ""
+    for prepared_chunk in chunker.chunk_stream(stream, file_key=file_key):
+        chunk_name = f"{file_node.id}_{prepared_chunk.chunk_index}.bin"
+        tg_file_id, tg_msg_id = await tg_client.upload_chunk(
+            chunk_data=prepared_chunk.encrypted_data,
+            chunk_name=chunk_name,
+            caption=f"TG-NAS Chunk {prepared_chunk.chunk_index} for {filename}",
+        )
+
+        # Cache raw chunk locally for instant repeat access
+        await cache_mgr.put_chunk(tg_file_id, prepared_chunk.encrypted_data)
+
+        # Record chunk in database
+        await vfs.add_chunk_record(
+            session=db,
+            node_id=file_node.id,
+            chunk_index=prepared_chunk.chunk_index,
+            tg_file_id=tg_file_id,
+            tg_message_id=tg_msg_id,
+            plaintext_size=prepared_chunk.plaintext_size,
+            encrypted_size=prepared_chunk.encrypted_size,
+            iv=prepared_chunk.iv,
+            tag=prepared_chunk.tag,
+            sha256_hash=prepared_chunk.sha256_hash,
+        )
+
+    return {
+        "status": "success",
+        "node": file_node.to_dict(),
+    }
+
+
+async def _fetch_and_decrypt_chunk(chunk, file_key: bytes) -> bytes:
+    """Helper to fetch an encrypted chunk from local cache or Telegram, and decrypt it."""
+    encrypted_data = await cache_mgr.get_chunk(chunk.tg_file_id)
+    if not encrypted_data:
+        encrypted_data = await tg_client.download_chunk(chunk.tg_file_id)
+        # Store in cache
+        await cache_mgr.put_chunk(chunk.tg_file_id, encrypted_data)
+
+    try:
+        decrypted = crypto_engine.decrypt_chunk(encrypted_data, chunk.iv, key=file_key)
+        return decrypted
+    except Exception as e:
+        logger.error("Failed to decrypt chunk for tg_file_id %s: %s", chunk.tg_file_id, e)
+        raise HTTPException(
+            status_code=422,
+            detail=f"Cannot decrypt file chunk {chunk.chunk_index}: authentication tag mismatch."
+        )
+
+
+@router.get("/download/{node_id}")
+async def download_file(
+    node_id: int,
+    db: AsyncSession = Depends(get_db),
+):
+    """Streams the complete decrypted file to the user."""
+    node = await vfs.get_node_by_id(db, node_id)
+    if not node or node.is_directory or node.is_trash:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    # Unwrap file key
+    file_key = None
+    if node.encrypted_cek and node.cek_iv:
+        try:
+            file_key = crypto_engine.unwrap_file_key(node.encrypted_cek, node.cek_iv)
+        except Exception as e:
+            logger.error("Failed to unwrap encryption key for node %s (%s): %s", node.id, node.name, e)
+            raise HTTPException(
+                status_code=422,
+                detail="Cannot decrypt file: encryption key mismatch or legacy file from before persistent salt was configured."
+            )
+
+    chunks = sorted(node.chunks, key=lambda c: c.chunk_index)
+
+    async def file_streamer():
+        for chunk in chunks:
+            chunk_bytes = await _fetch_and_decrypt_chunk(chunk, file_key)
+            yield chunk_bytes
+
+    headers = {
+        "Content-Disposition": f'attachment; filename="{node.name}"',
+        "Content-Length": str(node.size),
+    }
+    return StreamingResponse(file_streamer(), media_type=node.mime_type, headers=headers)
+
+
+@router.get("/stream/{node_id}")
+async def stream_media(
+    node_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    HTTP 206 Partial Content video and audio streaming with byte-range support.
+    Allows seeking directly within any point of large media files without downloading the entire file.
+    """
+    node = await vfs.get_node_by_id(db, node_id)
+    if not node or node.is_directory or node.is_trash:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    file_size = node.size
+    range_header = request.headers.get("range")
+
+    # Unwrap file key
+    file_key = None
+    if node.encrypted_cek and node.cek_iv:
+        try:
+            file_key = crypto_engine.unwrap_file_key(node.encrypted_cek, node.cek_iv)
+        except Exception as e:
+            logger.error("Failed to unwrap media encryption key for node %s (%s): %s", node.id, node.name, e)
+            raise HTTPException(
+                status_code=422,
+                detail="Cannot decrypt media stream: encryption key mismatch."
+            )
+
+    chunks_dict = {c.chunk_index: c for c in node.chunks}
+
+    if not range_header:
+        # Full content stream
+        async def full_stream():
+            for idx in sorted(chunks_dict.keys()):
+                yield await _fetch_and_decrypt_chunk(chunks_dict[idx], file_key)
+
+        return StreamingResponse(
+            full_stream(),
+            media_type=node.mime_type,
+            headers={"Content-Length": str(file_size), "Accept-Ranges": "bytes"}
+        )
+
+    # Parse Range: bytes=start-end
+    range_match = re.search(r"bytes=(\d+)-(\d*)", range_header)
+    if not range_match:
+        raise HTTPException(status_code=416, detail="Requested range not satisfiable")
+
+    start_byte = int(range_match.group(1))
+    end_byte = int(range_match.group(2)) if range_match.group(2) else file_size - 1
+
+    if start_byte >= file_size or end_byte >= file_size or start_byte > end_byte:
+        return Response(
+            status_code=status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
+            headers={"Content-Range": f"bytes */{file_size}"}
+        )
+
+    content_length = (end_byte - start_byte) + 1
+    needed_chunk_ranges = chunker.calculate_range_chunks(file_size, start_byte, end_byte)
+
+    async def range_stream():
+        for chunk_idx, slice_start, slice_end in needed_chunk_ranges:
+            chunk = chunks_dict.get(chunk_idx)
+            if not chunk:
+                continue
+            chunk_data = await _fetch_and_decrypt_chunk(chunk, file_key)
+            yield chunk_data[slice_start : slice_end + 1]
+
+    headers = {
+        "Content-Range": f"bytes {start_byte}-{end_byte}/{file_size}",
+        "Accept-Ranges": "bytes",
+        "Content-Length": str(content_length),
+    }
+
+    return StreamingResponse(
+        range_stream(),
+        status_code=status.HTTP_206_PARTIAL_CONTENT,
+        media_type=node.mime_type,
+        headers=headers,
+    )

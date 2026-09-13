@@ -1,0 +1,181 @@
+import os
+import secrets
+from typing import Tuple, Optional
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+
+def get_persistent_salt() -> bytes:
+    """
+    Resolves and returns a stable encryption salt.
+    Priority:
+    1. settings.NAS_ENCRYPTION_SALT (if configured in .env)
+    2. data/encryption_salt.hex (fast file cache)
+    3. SQLite system_metadata table (key='encryption_salt')
+    4. Generate new stable 16-byte salt and persist it to data/encryption_salt.hex
+    """
+    from config import settings, BASE_DIR
+    if settings.NAS_ENCRYPTION_SALT and settings.NAS_ENCRYPTION_SALT.strip():
+        return bytes.fromhex(settings.NAS_ENCRYPTION_SALT.strip())
+
+    salt_file = BASE_DIR / "data" / "encryption_salt.hex"
+    if salt_file.exists():
+        try:
+            val = salt_file.read_text().strip()
+            if val:
+                return bytes.fromhex(val)
+        except Exception:
+            pass
+
+    db_file = BASE_DIR / "data" / "telegram_nas.db"
+    if db_file.exists():
+        try:
+            import sqlite3
+            with sqlite3.connect(str(db_file)) as conn:
+                cursor = conn.cursor()
+                cursor.execute("SELECT value FROM system_metadata WHERE key='encryption_salt'")
+                row = cursor.fetchone()
+                if row and row[0]:
+                    salt_bytes = bytes.fromhex(row[0].strip())
+                    salt_file.parent.mkdir(parents=True, exist_ok=True)
+                    salt_file.write_text(salt_bytes.hex())
+                    return salt_bytes
+        except Exception:
+            pass
+
+    new_salt = secrets.token_bytes(16)
+    try:
+        salt_file.parent.mkdir(parents=True, exist_ok=True)
+        salt_file.write_text(new_salt.hex())
+    except Exception:
+        pass
+    return new_salt
+
+
+_GLOBAL_CRYPTO_ENGINE: Optional["CryptoEngine"] = None
+
+
+def get_crypto_engine(master_password: Optional[str] = None, salt: Optional[bytes] = None) -> "CryptoEngine":
+    """Returns the shared CryptoEngine singleton using persistent salt."""
+    global _GLOBAL_CRYPTO_ENGINE
+    if _GLOBAL_CRYPTO_ENGINE is None or salt is not None:
+        from config import settings
+        pwd = master_password or settings.NAS_MASTER_PASSWORD
+        engine = CryptoEngine(pwd, salt=salt)
+        if salt is None:
+            _GLOBAL_CRYPTO_ENGINE = engine
+        return engine
+    return _GLOBAL_CRYPTO_ENGINE
+
+
+class CryptoEngine:
+    """
+    Zero-knowledge client-side encryption engine using AES-256-GCM
+    and PBKDF2-HMAC-SHA256 key derivation.
+    """
+
+    PBKDF2_ITERATIONS = 100_000
+    KEY_LENGTH_BYTES = 32  # 256 bits
+    NONCE_LENGTH_BYTES = 12  # 96 bits for GCM
+    TAG_LENGTH_BYTES = 16  # 128 bits auth tag
+    SALT_LENGTH_BYTES = 16
+
+    def __init__(self, master_password: str, salt: Optional[bytes] = None):
+        if not master_password:
+            raise ValueError("Master password must not be empty")
+
+        if salt is None:
+            self.salt = get_persistent_salt()
+        elif isinstance(salt, str):
+            self.salt = bytes.fromhex(salt) if salt else get_persistent_salt()
+        else:
+            self.salt = salt
+
+        self.master_key = self._derive_key(master_password.encode("utf-8"), self.salt)
+
+    @classmethod
+    def _derive_key(cls, password_bytes: bytes, salt: bytes) -> bytes:
+        kdf = PBKDF2HMAC(
+            algorithm=hashes.SHA256(),
+            length=cls.KEY_LENGTH_BYTES,
+            salt=salt,
+            iterations=cls.PBKDF2_ITERATIONS,
+        )
+        return kdf.derive(password_bytes)
+
+    @classmethod
+    def generate_file_key(cls) -> bytes:
+        """Generates a random 256-bit Content Encryption Key (CEK) for a specific file."""
+        return secrets.token_bytes(cls.KEY_LENGTH_BYTES)
+
+    def wrap_file_key(self, file_key: bytes) -> Tuple[bytes, bytes]:
+        """
+        Encrypts a file's CEK using the Master Key.
+        Returns (wrapped_key_payload, iv).
+        """
+        aesgcm = AESGCM(self.master_key)
+        iv = secrets.token_bytes(self.NONCE_LENGTH_BYTES)
+        encrypted_cek = aesgcm.encrypt(iv, file_key, None)
+        return encrypted_cek, iv
+
+    def unwrap_file_key(self, wrapped_key: bytes, iv: bytes) -> bytes:
+        """
+        Decrypts a file's CEK using the Master Key.
+        """
+        aesgcm = AESGCM(self.master_key)
+        return aesgcm.decrypt(iv, wrapped_key, None)
+
+    def encrypt_chunk(self, data: bytes, key: Optional[bytes] = None) -> Tuple[bytes, bytes, bytes]:
+        """
+        Encrypts a chunk of bytes with AES-256-GCM.
+        Returns:
+            - encrypted_payload (ciphertext + 16-byte tag)
+            - iv (12-byte nonce)
+            - tag (16-byte tag extracted for verification)
+        """
+        enc_key = key if key is not None else self.master_key
+        aesgcm = AESGCM(enc_key)
+        iv = secrets.token_bytes(self.NONCE_LENGTH_BYTES)
+        encrypted = aesgcm.encrypt(iv, data, None)
+        # In cryptography library, encrypted is ciphertext + tag
+        tag = encrypted[-self.TAG_LENGTH_BYTES:]
+        return encrypted, iv, tag
+
+    def decrypt_chunk(self, encrypted_data: bytes, iv: bytes, key: Optional[bytes] = None) -> bytes:
+        """
+        Decrypts an AES-256-GCM chunk.
+        Raises cryptography.exceptions.InvalidTag if authentication fails.
+        """
+        enc_key = key if key is not None else self.master_key
+        aesgcm = AESGCM(enc_key)
+        return aesgcm.decrypt(iv, encrypted_data, None)
+
+    def encrypt_payload_self_contained(self, data: bytes, key: Optional[bytes] = None) -> bytes:
+        """
+        Creates a self-contained encrypted payload:
+        [12-byte IV] + [Ciphertext + 16-byte Tag]
+        """
+        enc_key = key if key is not None else self.master_key
+        aesgcm = AESGCM(enc_key)
+        iv = secrets.token_bytes(self.NONCE_LENGTH_BYTES)
+        encrypted = aesgcm.encrypt(iv, data, None)
+        return iv + encrypted
+
+    def decrypt_payload_self_contained(self, payload: bytes, key: Optional[bytes] = None) -> bytes:
+        """
+        Decrypts a self-contained payload:
+        [12-byte IV] + [Ciphertext + 16-byte Tag]
+        """
+        if len(payload) < self.NONCE_LENGTH_BYTES + self.TAG_LENGTH_BYTES:
+            raise ValueError("Payload is too short to be valid ciphertext")
+
+        iv = payload[:self.NONCE_LENGTH_BYTES]
+        encrypted = payload[self.NONCE_LENGTH_BYTES:]
+        enc_key = key if key is not None else self.master_key
+        aesgcm = AESGCM(enc_key)
+        return aesgcm.decrypt(iv, encrypted, None)
+
+    @property
+    def salt_hex(self) -> str:
+        return self.salt.hex()

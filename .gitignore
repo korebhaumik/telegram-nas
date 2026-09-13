@@ -1,0 +1,17 @@
+# Python virtualenvs & cache
+**/.venv/
+**/venv/
+**/__pycache__/
+*.pyc
+**/.pytest_cache/
+.codegraph/
+
+# Environment files & Local data storage
+**/.env
+**/data/
+
+# Frontend builds & dependencies
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+

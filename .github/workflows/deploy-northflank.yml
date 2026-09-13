@@ -1,0 +1,58 @@
+name: Deploy to Northflank CD
+
+on:
+  workflow_run:
+    workflows: ["Build and Push Telegram-NAS Engine"]
+    types:
+      - completed
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Docker image tag to deploy (e.g. 'latest' or '2026-09-13-22-00')"
+        required: false
+        default: "latest"
+
+env:
+  IMAGE_NAME: telegram-nas
+
+jobs:
+  deploy:
+    name: Update Northflank Deployment
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success') }}
+
+    steps:
+      - name: Download Build Tag Artifact
+        if: ${{ github.event_name == 'workflow_run' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: docker-tag
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve Docker Image Tag
+        id: image
+        run: |
+          if [ -f "docker-tag.txt" ]; then
+            TAG=$(cat docker-tag.txt | tr -d '[:space:]')
+          elif [ -n "${{ github.event.inputs.image_tag }}" ]; then
+            TAG="${{ github.event.inputs.image_tag }}"
+          else
+            TAG="latest"
+          fi
+          DOCKER_USER="${{ secrets.DOCKERHUB_USERNAME }}"
+          echo "image_path=${DOCKER_USER}/${{ env.IMAGE_NAME }}:${TAG}" >> $GITHUB_OUTPUT
+          echo "Target Deployment Image: ${DOCKER_USER}/${{ env.IMAGE_NAME }}:${TAG}"
+
+      - name: Deploy to Northflank
+        uses: northflank/deploy-to-northflank@v1
+        with:
+          northflank-api-key: ${{ secrets.NORTHFLANK_API_KEY }}
+          project-id: ${{ secrets.NORTHFLANK_PROJECT_ID }}
+          service-id: ${{ secrets.NORTHFLANK_SERVICE_ID }}
+          image-path: ${{ steps.image.outputs.image_path }}
+          credentials-id: ${{ secrets.NORTHFLANK_CREDENTIALS_ID }}

@@ -1,0 +1,289 @@
+"use client";
+
+import React, { useState, useEffect } from "react";
+import Sidebar from "@/components/layout/Sidebar";
+import { 
+  Activity, 
+  ShieldCheck, 
+  HardDrive, 
+  Layers, 
+  Trash2, 
+  Clock, 
+  Cpu, 
+  FolderTree, 
+  Check, 
+  Copy,
+  RefreshCw,
+  Lock
+} from "lucide-react";
+import { fetchSystemStats, clearCache } from "@/lib/api";
+import { SystemStatsResponse } from "@/lib/types";
+import { formatBytes } from "@/lib/utils";
+
+export default function SystemPage() {
+  const [stats, setStats] = useState<SystemStatsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [clearingCache, setClearingCache] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [cacheClearedSuccess, setCacheClearedSuccess] = useState(false);
+
+  const loadStats = async () => {
+    setLoading(true);
+    try {
+      const data = await fetchSystemStats();
+      setStats(data);
+    } catch (err) {
+      console.error("Failed to fetch system telemetry:", err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadStats();
+  }, []);
+
+  const handleClearCache = async () => {
+    if (!confirm("Clear local SSD chunk cache? (Files remain safely encrypted on Telegram)")) return;
+    setClearingCache(true);
+    try {
+      await clearCache();
+      setCacheClearedSuccess(true);
+      setTimeout(() => setCacheClearedSuccess(false), 3000);
+      loadStats();
+    } catch (err: any) {
+      alert(err.message || "Failed to clear cache");
+    } finally {
+      setClearingCache(false);
+    }
+  };
+
+  const copyWebDavUrl = () => {
+    const port = stats?.config?.webdav_port || 8081;
+    navigator.clipboard.writeText(`http://127.0.0.1:${port}`);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const formatUptime = (seconds: number) => {
+    const days = Math.floor(seconds / (3600 * 24));
+    const hours = Math.floor((seconds % (3600 * 24)) / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    const secs = seconds % 60;
+    if (days > 0) return `${days}d ${hours}h ${minutes}m`;
+    if (hours > 0) return `${hours}h ${minutes}m ${secs}s`;
+    if (minutes > 0) return `${minutes}m ${secs}s`;
+    return `${secs}s`;
+  };
+
+  return (
+    <div className="flex w-full h-screen overflow-hidden bg-[#08090d]">
+      <Sidebar />
+
+      <div className="flex-1 flex flex-col h-screen overflow-y-auto">
+        {/* Header */}
+        <header className="h-16 px-8 flex items-center justify-between border-b border-white/5 bg-neutral-950/40 backdrop-blur-md sticky top-0 z-20">
+          <div className="flex items-center gap-2.5">
+            <Activity className="w-4 h-4 text-indigo-400" />
+            <h2 className="text-sm font-semibold text-neutral-100">System Telemetry & Health</h2>
+          </div>
+          <button
+            onClick={loadStats}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-neutral-300 hover:text-white bg-neutral-900/60 border border-white/5 hover:bg-neutral-800 transition-colors"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+            <span>Refresh</span>
+          </button>
+        </header>
+
+        {/* Content Body */}
+        <main className="p-8 max-w-6xl mx-auto w-full space-y-6">
+          {/* Status Banner */}
+          <div className="p-6 rounded-2xl glass-card flex items-center justify-between">
+            <div className="flex items-center gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.25)]">
+                <ShieldCheck className="w-6 h-6" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-base font-semibold text-white">Vault Engine Online</h3>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                    OPERATIONAL
+                  </span>
+                </div>
+                <p className="text-xs text-neutral-400 mt-0.5">
+                  Telegram-NAS storage daemon running with client-side AES-256-GCM
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 text-xs font-mono text-neutral-400 bg-neutral-900/60 px-3 py-2 rounded-xl border border-white/5">
+              <Clock className="w-3.5 h-3.5 text-neutral-500" />
+              <span>Uptime: {stats ? formatUptime(stats.uptime_seconds) : "—"}</span>
+            </div>
+          </div>
+
+          {/* 4 Stats Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* Total Storage Stored */}
+            <div className="p-5 rounded-2xl glass-card space-y-3">
+              <div className="flex items-center justify-between text-neutral-400">
+                <span className="text-xs font-medium">Cloud Vault Stored</span>
+                <HardDrive className="w-4 h-4 text-cyan-400" />
+              </div>
+              <div className="text-2xl font-bold font-mono text-white">
+                {stats ? formatBytes(stats.storage.total_bytes) : "0 B"}
+              </div>
+              <p className="text-[11px] text-neutral-500">
+                Unlimited encrypted Telegram storage
+              </p>
+            </div>
+
+            {/* Total Chunks */}
+            <div className="p-5 rounded-2xl glass-card space-y-3">
+              <div className="flex items-center justify-between text-neutral-400">
+                <span className="text-xs font-medium">Encrypted Chunks</span>
+                <Layers className="w-4 h-4 text-emerald-400" />
+              </div>
+              <div className="text-2xl font-bold font-mono text-white">
+                {stats?.storage.total_chunks ?? 0}
+              </div>
+              <p className="text-[11px] text-neutral-500">
+                {stats?.config.chunk_size_mb ?? 30} MB max per chunk
+              </p>
+            </div>
+
+            {/* Total Files & Folders */}
+            <div className="p-5 rounded-2xl glass-card space-y-3">
+              <div className="flex items-center justify-between text-neutral-400">
+                <span className="text-xs font-medium">Virtual Files</span>
+                <FolderTree className="w-4 h-4 text-amber-400" />
+              </div>
+              <div className="text-2xl font-bold font-mono text-white">
+                {stats?.storage.total_files ?? 0}
+              </div>
+              <p className="text-[11px] text-neutral-500">
+                In {stats?.storage.total_folders ?? 0} folders
+              </p>
+            </div>
+
+            {/* Local Cache */}
+            <div className="p-5 rounded-2xl glass-card space-y-3">
+              <div className="flex items-center justify-between text-neutral-400">
+                <span className="text-xs font-medium">SSD Cache</span>
+                <Cpu className="w-4 h-4 text-indigo-400" />
+              </div>
+              <div className="text-2xl font-bold font-mono text-white">
+                {stats ? formatBytes(stats.cache.cached_bytes) : "0 B"}
+              </div>
+              <p className="text-[11px] text-neutral-500">
+                {stats?.cache.cached_chunks ?? 0} chunks in cache
+              </p>
+            </div>
+          </div>
+
+          {/* Detailed Cards: Cache Manager & macOS WebDAV Integration */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {/* Cache Management Card */}
+            <div className="p-6 rounded-2xl glass-card space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h4 className="text-sm font-semibold text-white">Local Cache Management</h4>
+                  <p className="text-xs text-neutral-400 mt-0.5">
+                    Fast read cache stored locally on SSD for instant playback
+                  </p>
+                </div>
+                <button
+                  onClick={handleClearCache}
+                  disabled={clearingCache}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium text-neutral-300 hover:text-white bg-neutral-900/80 hover:bg-rose-500/20 hover:text-rose-300 border border-white/5 transition-all"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{clearingCache ? "Clearing..." : "Clear Cache"}</span>
+                </button>
+              </div>
+
+              {cacheClearedSuccess && (
+                <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-400 flex items-center gap-2">
+                  <Check className="w-4 h-4" />
+                  <span>Local cache cleared successfully!</span>
+                </div>
+              )}
+
+              <div className="p-4 rounded-xl bg-neutral-950/60 border border-white/5 space-y-2 text-xs">
+                <div className="flex justify-between text-neutral-400">
+                  <span>Cache Size:</span>
+                  <span className="text-neutral-200 font-mono font-medium">
+                    {stats ? formatBytes(stats.cache.cached_bytes) : "0 B"}
+                  </span>
+                </div>
+                <div className="flex justify-between text-neutral-400">
+                  <span>Max Limit:</span>
+                  <span className="text-neutral-200 font-mono font-medium">
+                    {stats ? formatBytes(stats.cache.max_cache_bytes) : "10 GB"}
+                  </span>
+                </div>
+                <div className="flex justify-between text-neutral-400">
+                  <span>Cached Chunks:</span>
+                  <span className="text-neutral-200 font-mono font-medium">
+                    {stats?.cache.cached_chunks ?? 0}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* WebDAV & Finder Mount Card */}
+            <div className="p-6 rounded-2xl glass-card space-y-4">
+              <div>
+                <h4 className="text-sm font-semibold text-white">macOS Finder Mount (WebDAV)</h4>
+                <p className="text-xs text-neutral-400 mt-0.5">
+                  Mount as an external physical drive in macOS Finder with Cmd + K
+                </p>
+              </div>
+
+              <div className="p-4 rounded-xl bg-neutral-950/60 border border-white/5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-neutral-400">Server URL:</span>
+                  <div className="flex items-center gap-2">
+                    <code className="text-xs font-mono text-cyan-400">
+                      http://127.0.0.1:{stats?.config.webdav_port ?? 8081}
+                    </code>
+                    <button
+                      onClick={copyWebDavUrl}
+                      className="p-1 rounded bg-white/5 text-neutral-400 hover:text-white"
+                      title="Copy URL"
+                    >
+                      {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between text-xs text-neutral-400 pt-1 border-t border-white/5">
+                  <span>Status:</span>
+                  <span className="flex items-center gap-1.5 text-emerald-400 font-medium">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                    Ready to mount
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Cryptography Guarantee Card */}
+          <div className="p-6 rounded-2xl glass-card flex items-start gap-4">
+            <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400 shrink-0">
+              <Lock className="w-5 h-5" />
+            </div>
+            <div>
+              <h4 className="text-sm font-semibold text-white">Zero-Knowledge Guarantee</h4>
+              <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
+                All data is encrypted client-side with AES-256-GCM using unique per-file keys wrapped with PBKDF2-HMAC-SHA256. 
+                Telegram servers only receive randomized, opaque binary chunks. Without your master password, no data can be decrypted.
+              </p>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+  );
+}
