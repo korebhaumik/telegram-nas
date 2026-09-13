@@ -39,6 +39,44 @@ export function getEffectiveApiUrl(): string {
   return "http://127.0.0.1:8080";
 }
 
+export function getFinderMountUrl(stats?: SystemStatsResponse | null): string {
+  const custom = getCustomServerUrl().trim();
+  const envUrl = (process.env.NEXT_PUBLIC_API_URL || "").trim();
+
+  let configuredServer = "";
+  if (custom) {
+    configuredServer = custom;
+  } else if (envUrl) {
+    configuredServer = envUrl;
+  } else if (typeof window !== "undefined" && window.location.origin) {
+    const hostname = window.location.hostname;
+    const isLocal = !hostname || hostname === "localhost" || hostname === "127.0.0.1" || hostname === "0.0.0.0";
+    if (!isLocal) {
+      configuredServer = window.location.origin;
+    }
+  }
+
+  // If a server is configured, correspond to the actual server mount
+  if (configuredServer) {
+    const cleanBase = configuredServer.replace(/\/+$/, "");
+    if (stats?.config?.webdav_standalone_port && stats?.config?.webdav_port) {
+      try {
+        const u = new URL(cleanBase);
+        return `${u.protocol}//${u.hostname}:${stats.config.webdav_port}`;
+      } catch {
+        return `${cleanBase}:${stats.config.webdav_port}`;
+      }
+    }
+    const mountPath = stats?.config?.webdav_mount_path || "/webdav";
+    const cleanMountPath = mountPath.startsWith("/") ? mountPath : `/${mountPath}`;
+    return `${cleanBase}${cleanMountPath}`;
+  }
+
+  // If not configured, fall back to local mount
+  const localPort = stats?.config?.webdav_port || 8081;
+  return `http://127.0.0.1:${localPort}`;
+}
+
 export function setCustomServerUrl(url: string): void {
   if (typeof window === "undefined") return;
   const cleanUrl = url.trim().replace(/\/+$/, "");

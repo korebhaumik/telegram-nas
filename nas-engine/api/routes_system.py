@@ -30,6 +30,8 @@ async def get_stats(db: AsyncSession = Depends(get_db)):
             "chunk_size_mb": settings.CHUNK_SIZE_MB,
             "webdav_enabled": settings.WEBDAV_ENABLED,
             "webdav_port": settings.WEBDAV_PORT,
+            "webdav_mount_path": settings.WEBDAV_MOUNT_PATH,
+            "webdav_standalone_port": settings.WEBDAV_STANDALONE_PORT,
             "watcher_enabled": settings.WATCHER_ENABLED,
             "sync_folder": settings.SYNC_FOLDER_PATH,
         }

@@ -18,7 +18,7 @@ import {
   X
 } from "lucide-react";
 import { formatBytes } from "@/lib/utils";
-import { fetchSystemStats, getEffectiveApiUrl, isCustomServerUrlSet } from "@/lib/api";
+import { fetchSystemStats, getEffectiveApiUrl, isCustomServerUrlSet, getFinderMountUrl } from "@/lib/api";
 import { SystemStatsResponse } from "@/lib/types";
 import ServerConnectModal from "@/components/modals/ServerConnectModal";
 
@@ -65,8 +65,7 @@ export default function Sidebar({
   }, [storageRefreshTrigger]);
 
   const copyWebDavUrl = () => {
-    const port = stats?.config?.webdav_port || 8081;
-    const url = `http://127.0.0.1:${port}`;
+    const url = getFinderMountUrl(stats);
     navigator.clipboard.writeText(url);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
@@ -85,7 +84,7 @@ export default function Sidebar({
   const totalBytes = stats?.storage?.total_bytes || 0;
   const totalFiles = stats?.storage?.total_files || 0;
   const totalChunks = stats?.storage?.total_chunks || 0;
-  const webdavPort = stats?.config?.webdav_port || 8081;
+  const finderMountUrl = getFinderMountUrl(stats);
 
   return (
     <>
@@ -249,14 +248,15 @@ export default function Sidebar({
           onClick={copyWebDavUrl}
           className="group cursor-pointer p-2.5 rounded-xl bg-neutral-900/20 hover:bg-neutral-800/40 border border-white/5 transition-all flex items-center justify-between text-xs"
         >
-          <div className="flex flex-col">
+          <div className="flex flex-col min-w-0 pr-2">
             <span className="text-[10px] text-neutral-500 uppercase tracking-wider font-semibold">macOS Finder Mount</span>
-            <code className="text-[11px] text-neutral-300 font-mono group-hover:text-cyan-400 transition-colors">
-              http://127.0.0.1:{webdavPort}
+            <code className="text-[11px] text-neutral-300 font-mono group-hover:text-cyan-400 transition-colors truncate" title={finderMountUrl}>
+              {finderMountUrl}
             </code>
           </div>
           <button 
-            className="p-1.5 rounded-md bg-white/5 text-neutral-400 group-hover:text-white transition-colors"
+            type="button"
+            className="p-1.5 rounded-md bg-white/5 text-neutral-400 group-hover:text-white transition-colors shrink-0"
             title="Copy Finder Mount URL"
           >
             {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
