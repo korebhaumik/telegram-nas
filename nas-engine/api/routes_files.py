@@ -245,7 +245,7 @@ async def download_file(
 
     # Unwrap file key
     file_key = None
-    if node.encrypted_cek and node.cek_iv:
+    if node.encrypted_cek is not None and node.cek_iv is not None:
         try:
             file_key = crypto_engine.unwrap_file_key(node.encrypted_cek, node.cek_iv)
         except Exception as e:
@@ -288,7 +288,7 @@ async def stream_media(
 
     # Unwrap file key
     file_key = None
-    if node.encrypted_cek and node.cek_iv:
+    if node.encrypted_cek is not None and node.cek_iv is not None:
         try:
             file_key = crypto_engine.unwrap_file_key(node.encrypted_cek, node.cek_iv)
         except Exception as e:

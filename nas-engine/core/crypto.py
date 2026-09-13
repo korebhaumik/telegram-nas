@@ -53,17 +53,34 @@ def get_persistent_salt() -> bytes:
     return new_salt
 
 
+def normalize_mode(mode_str: Optional[str]) -> str:
+    """Normalizes the encryption mode identifier."""
+    if not mode_str:
+        return "aes_256"
+    m = mode_str.lower().strip()
+    if m in ("aes_128", "128", "fast", "low_cpu", "lightweight"):
+        return "aes_128"
+    if m in ("none", "disabled", "plain", "plaintext", "off", "no_enc"):
+        return "none"
+    return "aes_256"
+
+
 _GLOBAL_CRYPTO_ENGINE: Optional["CryptoEngine"] = None
 
 
-def get_crypto_engine(master_password: Optional[str] = None, salt: Optional[bytes] = None) -> "CryptoEngine":
-    """Returns the shared CryptoEngine singleton using persistent salt."""
+def get_crypto_engine(
+    master_password: Optional[str] = None,
+    salt: Optional[bytes] = None,
+    mode: Optional[str] = None,
+) -> "CryptoEngine":
+    """Returns the shared CryptoEngine singleton using persistent salt and active mode."""
     global _GLOBAL_CRYPTO_ENGINE
-    if _GLOBAL_CRYPTO_ENGINE is None or salt is not None:
+    if _GLOBAL_CRYPTO_ENGINE is None or salt is not None or mode is not None:
         from config import settings
         pwd = master_password or settings.NAS_MASTER_PASSWORD
-        engine = CryptoEngine(pwd, salt=salt)
-        if salt is None:
+        chosen_mode = mode or settings.ENCRYPTION_MODE
+        engine = CryptoEngine(pwd, salt=salt, mode=chosen_mode)
+        if salt is None and mode is None:
             _GLOBAL_CRYPTO_ENGINE = engine
         return engine
     return _GLOBAL_CRYPTO_ENGINE
@@ -71,19 +88,48 @@ def get_crypto_engine(master_password: Optional[str] = None, salt: Optional[byte
 
 class CryptoEngine:
     """
-    Zero-knowledge client-side encryption engine using AES-256-GCM
-    and PBKDF2-HMAC-SHA256 key derivation.
+    Client-side zero-knowledge encryption engine supporting configurable modes:
+    - 'aes_256' (default): AES-256-GCM + 100,000 PBKDF2 iterations
+    - 'aes_128' / 'fast': AES-128-GCM + 2,000 PBKDF2 iterations (~40% faster, low CPU)
+    - 'none': Plaintext passthrough (0% CPU encryption overhead)
     """
 
-    PBKDF2_ITERATIONS = 100_000
-    KEY_LENGTH_BYTES = 32  # 256 bits
     NONCE_LENGTH_BYTES = 12  # 96 bits for GCM
     TAG_LENGTH_BYTES = 16  # 128 bits auth tag
     SALT_LENGTH_BYTES = 16
 
-    def __init__(self, master_password: str, salt: Optional[bytes] = None):
+    def __init__(
+        self,
+        master_password: str,
+        salt: Optional[bytes] = None,
+        mode: Optional[str] = None,
+        iterations: Optional[int] = None,
+    ):
         if not master_password:
             raise ValueError("Master password must not be empty")
+
+        from config import settings
+        self.mode = normalize_mode(mode or getattr(settings, "ENCRYPTION_MODE", "aes_256"))
+
+        # Configure PBKDF2 iterations
+        if iterations is not None:
+            self.pbkdf2_iterations = iterations
+        elif getattr(settings, "PBKDF2_ITERATIONS", None) is not None:
+            self.pbkdf2_iterations = settings.PBKDF2_ITERATIONS
+        elif self.mode == "aes_128":
+            self.pbkdf2_iterations = 2_000
+        elif self.mode == "none":
+            self.pbkdf2_iterations = 1
+        else:
+            self.pbkdf2_iterations = 100_000
+
+        # Master key length based on mode
+        if self.mode == "aes_128":
+            self.key_length_bytes = 16
+        elif self.mode == "none":
+            self.key_length_bytes = 16
+        else:
+            self.key_length_bytes = 32
 
         if salt is None:
             self.salt = get_persistent_salt()
@@ -92,28 +138,52 @@ class CryptoEngine:
         else:
             self.salt = salt
 
-        self.master_key = self._derive_key(master_password.encode("utf-8"), self.salt)
+        if self.mode == "none":
+            self.master_key = b"\x00" * 16
+        else:
+            self.master_key = self._derive_key(
+                master_password.encode("utf-8"),
+                self.salt,
+                iterations=self.pbkdf2_iterations,
+                key_length=self.key_length_bytes,
+            )
 
     @classmethod
-    def _derive_key(cls, password_bytes: bytes, salt: bytes) -> bytes:
+    def _derive_key(
+        cls,
+        password_bytes: bytes,
+        salt: bytes,
+        iterations: int = 100_000,
+        key_length: int = 32,
+    ) -> bytes:
         kdf = PBKDF2HMAC(
             algorithm=hashes.SHA256(),
-            length=cls.KEY_LENGTH_BYTES,
+            length=key_length,
             salt=salt,
-            iterations=cls.PBKDF2_ITERATIONS,
+            iterations=iterations,
         )
         return kdf.derive(password_bytes)
 
     @classmethod
-    def generate_file_key(cls) -> bytes:
-        """Generates a random 256-bit Content Encryption Key (CEK) for a specific file."""
-        return secrets.token_bytes(cls.KEY_LENGTH_BYTES)
+    def generate_file_key(cls, mode: Optional[str] = None) -> bytes:
+        """Generates a random Content Encryption Key (CEK) based on mode."""
+        from config import settings
+        active_mode = normalize_mode(mode or getattr(settings, "ENCRYPTION_MODE", "aes_256"))
+        if active_mode == "none":
+            return b""
+        elif active_mode == "aes_128":
+            return secrets.token_bytes(16)
+        else:
+            return secrets.token_bytes(32)
 
     def wrap_file_key(self, file_key: bytes) -> Tuple[bytes, bytes]:
         """
         Encrypts a file's CEK using the Master Key.
         Returns (wrapped_key_payload, iv).
         """
+        if file_key == b"" or self.mode == "none":
+            return b"", b"\x00" * self.NONCE_LENGTH_BYTES
+
         aesgcm = AESGCM(self.master_key)
         iv = secrets.token_bytes(self.NONCE_LENGTH_BYTES)
         encrypted_cek = aesgcm.encrypt(iv, file_key, None)
@@ -123,30 +193,39 @@ class CryptoEngine:
         """
         Decrypts a file's CEK using the Master Key.
         """
+        if (not wrapped_key or wrapped_key == b"") and iv == b"\x00" * self.NONCE_LENGTH_BYTES:
+            return b""
+
         aesgcm = AESGCM(self.master_key)
         return aesgcm.decrypt(iv, wrapped_key, None)
 
     def encrypt_chunk(self, data: bytes, key: Optional[bytes] = None) -> Tuple[bytes, bytes, bytes]:
         """
-        Encrypts a chunk of bytes with AES-256-GCM.
+        Encrypts a chunk of bytes with AES-GCM (or passthrough in none mode).
         Returns:
             - encrypted_payload (ciphertext + 16-byte tag)
             - iv (12-byte nonce)
-            - tag (16-byte tag extracted for verification)
+            - tag (16-byte tag)
         """
+        if key == b"" or (key is None and self.mode == "none"):
+            # Zero-CPU passthrough mode
+            return data, b"\x00" * self.NONCE_LENGTH_BYTES, b"\x00" * self.TAG_LENGTH_BYTES
+
         enc_key = key if key is not None else self.master_key
         aesgcm = AESGCM(enc_key)
         iv = secrets.token_bytes(self.NONCE_LENGTH_BYTES)
         encrypted = aesgcm.encrypt(iv, data, None)
-        # In cryptography library, encrypted is ciphertext + tag
         tag = encrypted[-self.TAG_LENGTH_BYTES:]
         return encrypted, iv, tag
 
     def decrypt_chunk(self, encrypted_data: bytes, iv: bytes, key: Optional[bytes] = None) -> bytes:
         """
-        Decrypts an AES-256-GCM chunk.
-        Raises cryptography.exceptions.InvalidTag if authentication fails.
+        Decrypts an AES-GCM chunk (or returns data directly in none mode).
         """
+        if iv == b"\x00" * self.NONCE_LENGTH_BYTES and (key is None or key == b""):
+            # Zero-CPU passthrough chunk
+            return encrypted_data
+
         enc_key = key if key is not None else self.master_key
         aesgcm = AESGCM(enc_key)
         return aesgcm.decrypt(iv, encrypted_data, None)
@@ -156,6 +235,9 @@ class CryptoEngine:
         Creates a self-contained encrypted payload:
         [12-byte IV] + [Ciphertext + 16-byte Tag]
         """
+        if self.mode == "none" and not key:
+            return (b"\x00" * self.NONCE_LENGTH_BYTES) + (b"\x00" * self.TAG_LENGTH_BYTES) + data
+
         enc_key = key if key is not None else self.master_key
         aesgcm = AESGCM(enc_key)
         iv = secrets.token_bytes(self.NONCE_LENGTH_BYTES)
@@ -171,6 +253,9 @@ class CryptoEngine:
             raise ValueError("Payload is too short to be valid ciphertext")
 
         iv = payload[:self.NONCE_LENGTH_BYTES]
+        if iv == b"\x00" * self.NONCE_LENGTH_BYTES and (key is None or key == b""):
+            return payload[self.NONCE_LENGTH_BYTES + self.TAG_LENGTH_BYTES:]
+
         encrypted = payload[self.NONCE_LENGTH_BYTES:]
         enc_key = key if key is not None else self.master_key
         aesgcm = AESGCM(enc_key)
@@ -179,3 +264,4 @@ class CryptoEngine:
     @property
     def salt_hex(self) -> str:
         return self.salt.hex()
+

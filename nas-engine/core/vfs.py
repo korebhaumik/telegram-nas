@@ -148,7 +148,7 @@ class VirtualFileSystem:
             await session.flush()
 
         # Handle encryption key wrapping
-        if file_key:
+        if file_key is not None:
             wrapped_key, iv = self.crypto_engine.wrap_file_key(file_key)
             file_node.encrypted_cek = wrapped_key
             file_node.cek_iv = iv

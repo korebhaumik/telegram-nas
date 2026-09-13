@@ -11,7 +11,7 @@ from cheroot import wsgi
 
 from config import settings
 from database.session import async_session_factory
-from core.crypto import CryptoEngine
+from core.crypto import CryptoEngine, get_crypto_engine
 from core.chunker import FileChunker
 from core.vfs import VirtualFileSystem, normalize_path
 from core.cache import ChunkCacheManager
@@ -117,7 +117,7 @@ class TelegramDAVFile(DAVNonCollection):
                     return b""
 
                 file_key = None
-                if node.encrypted_cek and node.cek_iv:
+                if node.encrypted_cek is not None and node.cek_iv is not None:
                     file_key = self.provider.crypto.unwrap_file_key(node.encrypted_cek, node.cek_iv)
 
                 chunks = sorted(node.chunks, key=lambda c: c.chunk_index)
@@ -422,7 +422,7 @@ class TelegramDAVProvider(DAVProvider):
         super().__init__()
         self.share_path = ""
         self.mount_path = ""
-        self.crypto = CryptoEngine(settings.NAS_MASTER_PASSWORD, salt=settings.NAS_ENCRYPTION_SALT or None)
+        self.crypto = get_crypto_engine()
         self.vfs = VirtualFileSystem(self.crypto)
         self.chunker = FileChunker(self.crypto, chunk_size_bytes=settings.chunk_size_bytes)
         self.tg_client = TelegramStorageClient()

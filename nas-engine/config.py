@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     # Cryptography
     NAS_MASTER_PASSWORD: str = "default_master_password_please_change"
     NAS_ENCRYPTION_SALT: str = ""
+    # Encryption Mode: "aes_256" (strong default), "aes_128" / "fast" (low CPU), "none" (zero-cpu passthrough)
+    ENCRYPTION_MODE: str = "aes_256"
+    PBKDF2_ITERATIONS: Optional[int] = None
     CHUNK_SIZE_MB: int = 30  # Default 30MB
 
     # WebNAS Server
