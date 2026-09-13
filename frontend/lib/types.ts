@@ -44,6 +44,8 @@ export interface SystemConfig {
   chunk_size_mb: number;
   webdav_enabled: boolean;
   webdav_port: number;
+  webdav_mount_path?: string;
+  webdav_standalone_port?: boolean;
   watcher_enabled: boolean;
   sync_folder: string;
 }
