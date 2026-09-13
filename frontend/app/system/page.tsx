@@ -14,11 +14,14 @@ import {
   Check, 
   Copy,
   RefreshCw,
-  Lock
+  Lock,
+  Server,
+  Settings2
 } from "lucide-react";
-import { fetchSystemStats, clearCache } from "@/lib/api";
+import { fetchSystemStats, clearCache, getEffectiveApiUrl, isCustomServerUrlSet } from "@/lib/api";
 import { SystemStatsResponse } from "@/lib/types";
 import { formatBytes } from "@/lib/utils";
+import ServerConnectModal from "@/components/modals/ServerConnectModal";
 
 export default function SystemPage() {
   const [stats, setStats] = useState<SystemStatsResponse | null>(null);
@@ -26,6 +29,9 @@ export default function SystemPage() {
   const [clearingCache, setClearingCache] = useState(false);
   const [copied, setCopied] = useState(false);
   const [cacheClearedSuccess, setCacheClearedSuccess] = useState(false);
+  const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
+  const [effectiveUrl, setEffectiveUrl] = useState("");
+  const [customServerActive, setCustomServerActive] = useState(false);
 
   const loadStats = async () => {
     setLoading(true);
@@ -34,13 +40,21 @@ export default function SystemPage() {
       setStats(data);
     } catch (err) {
       console.error("Failed to fetch system telemetry:", err);
+      setStats(null);
     } finally {
       setLoading(false);
+      setEffectiveUrl(getEffectiveApiUrl());
+      setCustomServerActive(isCustomServerUrlSet());
     }
   };
 
   useEffect(() => {
     loadStats();
+    const handleUrlChange = () => {
+      loadStats();
+    };
+    window.addEventListener("nas_server_url_changed", handleUrlChange);
+    return () => window.removeEventListener("nas_server_url_changed", handleUrlChange);
   }, []);
 
   const handleClearCache = async () => {
@@ -269,6 +283,55 @@ export default function SystemPage() {
             </div>
           </div>
 
+          {/* Remote Server Connection Card */}
+          <div className="p-6 rounded-2xl glass-card space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400">
+                  <Server className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h4 className="text-sm font-semibold text-white">Backend Server Connection</h4>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                      customServerActive 
+                        ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/30" 
+                        : "bg-emerald-500/20 text-emerald-400 border-emerald-500/30"
+                    }`}>
+                      {customServerActive ? "REMOTE SERVER" : "LOCAL DEFAULT"}
+                    </span>
+                  </div>
+                  <p className="text-xs text-neutral-400 mt-0.5">
+                    Configure your remote VPS, home server, or local Telegram-NAS engine URL
+                  </p>
+                </div>
+              </div>
+
+              <button
+                onClick={() => setIsConnectModalOpen(true)}
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-medium text-neutral-200 hover:text-white bg-neutral-900/80 hover:bg-neutral-800 border border-white/10 transition-all shadow-sm"
+              >
+                <Settings2 className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Configure Server</span>
+              </button>
+            </div>
+
+            <div className="p-4 rounded-xl bg-neutral-950/60 border border-white/5 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+              <div className="flex flex-col gap-1">
+                <span className="text-neutral-400 text-[11px]">Active Endpoint:</span>
+                <code className="text-cyan-400 font-mono text-xs truncate">
+                  {effectiveUrl || "http://127.0.0.1:8080"}
+                </code>
+              </div>
+              <div className="flex flex-col gap-1">
+                <span className="text-neutral-400 text-[11px]">Connection Mode:</span>
+                <span className="text-neutral-200 font-medium">
+                  {customServerActive ? "Custom Remote Server (In-Browser)" : "Same-Origin / Local Engine Proxy"}
+                </span>
+              </div>
+            </div>
+          </div>
+
           {/* Cryptography Guarantee Card */}
           <div className="p-6 rounded-2xl glass-card flex items-start gap-4">
             <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400 shrink-0">
@@ -284,6 +347,12 @@ export default function SystemPage() {
           </div>
         </main>
       </div>
+
+      <ServerConnectModal 
+        isOpen={isConnectModalOpen}
+        onClose={() => setIsConnectModalOpen(false)}
+        onConnected={loadStats}
+      />
     </div>
   );
 }

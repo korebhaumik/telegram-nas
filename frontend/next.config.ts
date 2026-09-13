@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const isExport = process.env.NEXT_EXPORT === "true";
+const backendUrl = (process.env.BACKEND_URL || process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8080").replace(/\/+$/, "");
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
@@ -10,7 +11,7 @@ const nextConfig: NextConfig = {
     return [
       {
         source: "/api/:path*",
-        destination: "http://127.0.0.1:8080/api/:path*",
+        destination: `${backendUrl}/api/:path*`,
       },
     ];
   },

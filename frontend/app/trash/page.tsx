@@ -33,6 +33,11 @@ export default function TrashPage() {
 
   useEffect(() => {
     loadTrash();
+    const handleUrlChange = () => {
+      loadTrash();
+    };
+    window.addEventListener("nas_server_url_changed", handleUrlChange);
+    return () => window.removeEventListener("nas_server_url_changed", handleUrlChange);
   }, [loadTrash]);
 
   const handleSearchChange = async (query: string) => {

@@ -2,6 +2,7 @@
 
 import { useState, useCallback } from "react";
 import { UploadTask } from "@/lib/types";
+import { getUploadUrl } from "@/lib/api";
 
 interface UseUploadManagerProps {
   currentPath: string;
@@ -18,7 +19,7 @@ export function useUploadManager({ currentPath, onUploadSuccess }: UseUploadMana
       formData.append("parent_path", currentPath);
 
       const xhr = new XMLHttpRequest();
-      xhr.open("POST", "/api/files/upload");
+      xhr.open("POST", getUploadUrl());
 
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable) {

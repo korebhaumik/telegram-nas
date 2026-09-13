@@ -12,11 +12,14 @@ import {
   HardDrive, 
   Copy, 
   Check, 
-  Layers
+  Layers,
+  Server,
+  Settings2
 } from "lucide-react";
 import { formatBytes } from "@/lib/utils";
-import { fetchSystemStats } from "@/lib/api";
+import { fetchSystemStats, getEffectiveApiUrl, isCustomServerUrlSet } from "@/lib/api";
 import { SystemStatsResponse } from "@/lib/types";
+import ServerConnectModal from "@/components/modals/ServerConnectModal";
 
 interface SidebarProps {
   currentPath?: string;
@@ -28,11 +31,28 @@ export default function Sidebar({ currentPath = "/", onNavigate, storageRefreshT
   const pathname = usePathname();
   const [stats, setStats] = useState<SystemStatsResponse | null>(null);
   const [copied, setCopied] = useState(false);
+  const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
+  const [customServerActive, setCustomServerActive] = useState(false);
+  const [effectiveUrl, setEffectiveUrl] = useState("");
 
-  useEffect(() => {
+  const loadStats = () => {
     fetchSystemStats()
       .then(setStats)
-      .catch((err) => console.error("Failed to load stats in sidebar:", err));
+      .catch((err) => {
+        console.error("Failed to load stats in sidebar:", err);
+        setStats(null);
+      });
+    setCustomServerActive(isCustomServerUrlSet());
+    setEffectiveUrl(getEffectiveApiUrl());
+  };
+
+  useEffect(() => {
+    loadStats();
+    const handleUrlChange = () => {
+      loadStats();
+    };
+    window.addEventListener("nas_server_url_changed", handleUrlChange);
+    return () => window.removeEventListener("nas_server_url_changed", handleUrlChange);
   }, [storageRefreshTrigger]);
 
   const copyWebDavUrl = () => {
@@ -158,6 +178,34 @@ export default function Sidebar({ currentPath = "/", onNavigate, storageRefreshT
           </div>
         </div>
 
+        {/* Server Connection Status & Config */}
+        <div 
+          onClick={() => setIsConnectModalOpen(true)}
+          className="group cursor-pointer p-2.5 rounded-xl bg-neutral-900/40 hover:bg-neutral-800/60 border border-white/5 transition-all flex items-center justify-between text-xs"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="p-1.5 rounded-lg bg-cyan-500/10 text-cyan-400 shrink-0">
+              <Server className="w-3.5 h-3.5" />
+            </div>
+            <div className="flex flex-col min-w-0">
+              <span className="text-[10px] text-neutral-400 uppercase tracking-wider font-semibold flex items-center gap-1.5">
+                <span className={`w-1.5 h-1.5 rounded-full ${customServerActive ? "bg-cyan-400 animate-pulse" : "bg-emerald-400"}`} />
+                {customServerActive ? "Remote Server" : "Server Connection"}
+              </span>
+              <span className="text-[11px] text-neutral-300 font-mono truncate max-w-[130px] group-hover:text-white transition-colors">
+                {customServerActive ? effectiveUrl.replace(/^https?:\/\//, "") : "Default (Local)"}
+              </span>
+            </div>
+          </div>
+          <button 
+            type="button"
+            className="p-1 rounded-md bg-white/5 text-neutral-400 group-hover:text-white group-hover:bg-white/10 transition-colors"
+            title="Configure Server Connection"
+          >
+            <Settings2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
         {/* Finder WebDAV Quick Connect */}
         <div 
           onClick={copyWebDavUrl}
@@ -177,6 +225,12 @@ export default function Sidebar({ currentPath = "/", onNavigate, storageRefreshT
           </button>
         </div>
       </div>
+
+      <ServerConnectModal 
+        isOpen={isConnectModalOpen}
+        onClose={() => setIsConnectModalOpen(false)}
+        onConnected={loadStats}
+      />
     </aside>
   );
 }

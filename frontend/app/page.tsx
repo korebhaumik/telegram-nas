@@ -18,21 +18,25 @@ import {
   searchFiles, 
   createFolder, 
   renameNode, 
-  deleteNode 
+  deleteNode,
+  getEffectiveApiUrl
 } from "@/lib/api";
 import { FileNode, BreadcrumbItem } from "@/lib/types";
 import { isMetadataFile } from "@/lib/utils";
 import { useUploadManager } from "@/hooks/useUploadManager";
-import { Loader2 } from "lucide-react";
+import { Loader2, WifiOff, Server, RefreshCw } from "lucide-react";
+import ServerConnectModal from "@/components/modals/ServerConnectModal";
 
 export default function DashboardPage({ initialPath = "/" }: { initialPath?: string }) {
   const [currentPath, setCurrentPath] = useState(initialPath);
   const [items, setItems] = useState<FileNode[]>([]);
   const [breadcrumbs, setBreadcrumbs] = useState<BreadcrumbItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [storageRefreshTrigger, setStorageRefreshTrigger] = useState(0);
+  const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
 
   // Modals state
   const [previewItem, setPreviewItem] = useState<FileNode | null>(null);
@@ -43,14 +47,17 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
   // Load directory items
   const loadDirectory = useCallback(async (path: string) => {
     setLoading(true);
+    setLoadError(null);
     try {
       const data = await fetchDirectory(path);
       const filtered = (data.items || []).filter((item) => !isMetadataFile(item.name));
       setItems(filtered);
       setBreadcrumbs(data.breadcrumbs);
       setCurrentPath(path);
-    } catch (err) {
+      setLoadError(null);
+    } catch (err: any) {
       console.error("Failed to load directory:", err);
+      setLoadError(err.message || "Failed to load directory");
     } finally {
       setLoading(false);
     }
@@ -58,6 +65,11 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
 
   useEffect(() => {
     loadDirectory(currentPath);
+    const handleUrlChange = () => {
+      loadDirectory(currentPath);
+    };
+    window.addEventListener("nas_server_url_changed", handleUrlChange);
+    return () => window.removeEventListener("nas_server_url_changed", handleUrlChange);
   }, [currentPath, loadDirectory]);
 
   // Handle Search
@@ -152,6 +164,35 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
               <Loader2 className="w-8 h-8 text-cyan-400 animate-spin mb-3" />
               <p className="text-xs text-neutral-500 font-medium">Decrypting Vault Catalog...</p>
             </div>
+          ) : loadError ? (
+            <div className="flex flex-col items-center justify-center min-h-[400px] p-8 text-center select-none">
+              <div className="w-14 h-14 rounded-2xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400 mb-4 shadow-lg shadow-rose-500/5">
+                <WifiOff className="w-7 h-7" />
+              </div>
+              <h3 className="text-sm font-semibold text-white">
+                Unable to Connect to Telegram-NAS Backend
+              </h3>
+              <p className="text-xs text-neutral-400 mt-1.5 max-w-md leading-relaxed">
+                Could not reach the server at <code className="text-cyan-400 font-mono text-[11px]">{getEffectiveApiUrl()}</code>.
+                Make sure your backend engine is running and CORS is configured, or point to your remote server.
+              </p>
+              <div className="flex items-center gap-3 mt-5">
+                <button
+                  onClick={() => setIsConnectModalOpen(true)}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium text-black bg-gradient-to-r from-cyan-400 to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 transition-all shadow-md shadow-cyan-500/20"
+                >
+                  <Server className="w-3.5 h-3.5" />
+                  <span>Configure Server URL</span>
+                </button>
+                <button
+                  onClick={() => loadDirectory(currentPath)}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium text-neutral-300 hover:text-white bg-neutral-900/80 hover:bg-neutral-800 border border-white/10 transition-colors"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Retry</span>
+                </button>
+              </div>
+            </div>
           ) : viewMode === "grid" ? (
             <FileGrid
               items={items}
@@ -208,6 +249,12 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
         permanent={deleteTarget?.permanent || false}
         onClose={() => setDeleteTarget(null)}
         onConfirm={handleDeleteConfirm}
+      />
+
+      <ServerConnectModal
+        isOpen={isConnectModalOpen}
+        onClose={() => setIsConnectModalOpen(false)}
+        onConnected={() => loadDirectory(currentPath)}
       />
     </div>
   );
