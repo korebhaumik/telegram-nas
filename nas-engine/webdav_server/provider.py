@@ -38,6 +38,73 @@ def run_async(coro):
             new_loop.close()
 
 
+OS_METADATA_FILES = {
+    ".DS_Store",
+    ".localized",
+    "Thumbs.db",
+    "desktop.ini",
+    ".Spotlight-V100",
+    ".Trashes",
+    ".fseventsd",
+}
+
+
+def is_os_metadata_file(name: str) -> bool:
+    """Checks if a filename is an OS metadata sidecar (like macOS ._* or .DS_Store)."""
+    return name.startswith("._") or name in OS_METADATA_FILES
+
+
+class VirtualMetadataDAVFile(DAVNonCollection):
+    """
+    Virtual in-memory dummy file for OS metadata (.DS_Store, ._*).
+    Satisfies Finder requests instantly without writing to DB or Telegram.
+    """
+    def __init__(self, path: str, environ: dict, provider: "TelegramDAVProvider", content: bytes = b""):
+        super().__init__(path, environ)
+        self.provider = provider
+        self._content = content
+        self._mtime = time.time()
+
+    def get_display_name(self):
+        parts = [p for p in self.path.split("/") if p]
+        return parts[-1] if parts else ""
+
+    def get_content_length(self):
+        return len(self._content)
+
+    def get_content_type(self):
+        return "application/octet-stream"
+
+    def support_etag(self):
+        return True
+
+    def get_etag(self):
+        return f"meta-{len(self._content)}-{int(self._mtime)}"
+
+    def support_ranges(self):
+        return False
+
+    def get_last_modified(self):
+        return self._mtime
+
+    def get_creation_date(self):
+        return self._mtime
+
+    def set_last_modified(self, dest_path, time_stamp, *, dry_run):
+        if not dry_run:
+            self._mtime = time_stamp
+        return True
+
+    def get_content(self):
+        return io.BytesIO(self._content)
+
+    def begin_write(self, content_type=None):
+        return WebDAVUploadBuffer(self.path, self.provider)
+
+    def delete(self):
+        pass
+
+
 class TelegramDAVFile(DAVNonCollection):
     def __init__(self, path: str, environ: dict, node_id: int, provider: "TelegramDAVProvider"):
         super().__init__(path, environ)
@@ -247,7 +314,12 @@ class WebDAVUploadBuffer(io.BytesIO):
             filename = parts[-1]
             parent_dir = "/" + "/".join(parts[:-1]) if len(parts) > 1 else "/"
 
-            file_key = CryptoEngine.generate_file_key()
+            # Ignore and swallow OS metadata uploads (.DS_Store, ._*)
+            if is_os_metadata_file(filename):
+                logger.debug("Swallowed OS metadata file upload: %s (%d bytes)", self.vfs_path, len(data))
+                return
+
+            file_key = self.provider.crypto.generate_file_key()
             async with async_session_factory() as session:
                 file_node = await self.provider.vfs.create_file_node(
                     session=session,
@@ -297,7 +369,7 @@ class TelegramDAVCollection(DAVCollection):
         async def _get_members():
             async with async_session_factory() as session:
                 items = await self.provider.vfs.list_directory(session, parent_id=self.node_id)
-                return [i.name for i in items if not i.is_trash]
+                return [i.name for i in items if not i.is_trash and not is_os_metadata_file(i.name)]
         return run_async(_get_members())
 
     def get_last_modified(self):
@@ -344,6 +416,9 @@ class TelegramDAVCollection(DAVCollection):
 
     def create_empty_resource(self, name: str):
         child_path = normalize_path(f"{self.path}/{name}")
+        if is_os_metadata_file(name):
+            return VirtualMetadataDAVFile(child_path, self.environ, self.provider)
+
         async def _touch():
             async with async_session_factory() as session:
                 node = await self.provider.vfs.create_file_node(
@@ -430,6 +505,9 @@ class TelegramDAVProvider(DAVProvider):
 
     def get_resource_inst(self, path: str, environ: dict):
         clean_path = normalize_path(path)
+        parts = [p for p in clean_path.split("/") if p]
+        if parts and is_os_metadata_file(parts[-1]):
+            return VirtualMetadataDAVFile(clean_path, environ, self)
 
         async def _lookup():
             async with async_session_factory() as session:

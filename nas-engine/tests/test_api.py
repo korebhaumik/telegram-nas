@@ -150,3 +150,32 @@ async def test_webdav_mounted_endpoints(test_client):
     assert propfind_resp.status_code == 207
     assert "multistatus" in propfind_resp.text
     assert "/webdav/" in propfind_resp.text
+
+
+@pytest.mark.asyncio
+async def test_webdav_swallows_os_metadata_files(test_client):
+    from config import settings
+    # Finder creates AppleDouble file ._sample.txt
+    put_resp = await test_client.request(
+        "PUT",
+        "/webdav/._sample.txt",
+        content=b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X",
+        auth=(settings.WEBDAV_USERNAME, settings.WEBDAV_PASSWORD)
+    )
+    assert put_resp.status_code in (200, 201, 204)
+
+    # Finder checks ._sample.txt
+    propfind_resp = await test_client.request(
+        "PROPFIND",
+        "/webdav/._sample.txt",
+        auth=(settings.WEBDAV_USERNAME, settings.WEBDAV_PASSWORD),
+        headers={"Depth": "0"}
+    )
+    assert propfind_resp.status_code == 207
+
+    # Verify that ._sample.txt was NOT created in the real files list
+    list_resp = await test_client.get("/api/files?path=/")
+    assert list_resp.status_code == 200
+    names = [i["name"] for i in list_resp.json()["items"]]
+    assert "._sample.txt" not in names
+    assert ".DS_Store" not in names
