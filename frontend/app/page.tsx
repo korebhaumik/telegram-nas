@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import Sidebar from "@/components/layout/Sidebar";
 import Header from "@/components/layout/Header";
 import FileGrid from "@/components/files/FileGrid";
@@ -31,13 +31,15 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
   const [currentPath, setCurrentPath] = useState(initialPath);
   const [items, setItems] = useState<FileNode[]>([]);
   const [breadcrumbs, setBreadcrumbs] = useState<BreadcrumbItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [isNavigating, setIsNavigating] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [storageRefreshTrigger, setStorageRefreshTrigger] = useState(0);
   const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const isMountedRef = useRef(false);
 
   // Modals state
   const [previewItem, setPreviewItem] = useState<FileNode | null>(null);
@@ -46,28 +48,43 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
   const [isNewFolderOpen, setIsNewFolderOpen] = useState(false);
 
   // Load directory items
-  const loadDirectory = useCallback(async (path: string) => {
-    setLoading(true);
+  const loadDirectory = useCallback(async (path: string, isInitial = false) => {
+    if (isInitial) {
+      setInitialLoading(true);
+    } else {
+      setIsNavigating(true);
+    }
     setLoadError(null);
     try {
       const data = await fetchDirectory(path);
       const filtered = (data.items || []).filter((item) => !isMetadataFile(item.name));
       setItems(filtered);
-      setBreadcrumbs(data.breadcrumbs);
-      setCurrentPath(path);
+      setBreadcrumbs(data.breadcrumbs || []);
       setLoadError(null);
     } catch (err: any) {
       console.error("Failed to load directory:", err);
       setLoadError(err.message || "Failed to load directory");
     } finally {
-      setLoading(false);
+      if (isInitial) {
+        setInitialLoading(false);
+      } else {
+        setIsNavigating(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    loadDirectory(currentPath);
+    if (!isMountedRef.current) {
+      isMountedRef.current = true;
+      loadDirectory(currentPath, true);
+    } else {
+      loadDirectory(currentPath, false);
+    }
+  }, [currentPath, loadDirectory]);
+
+  useEffect(() => {
     const handleUrlChange = () => {
-      loadDirectory(currentPath);
+      loadDirectory(currentPath, false);
     };
     window.addEventListener("nas_server_url_changed", handleUrlChange);
     return () => window.removeEventListener("nas_server_url_changed", handleUrlChange);
@@ -77,10 +94,10 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
   const handleSearchChange = async (query: string) => {
     setSearchQuery(query);
     if (!query.trim()) {
-      loadDirectory(currentPath);
+      loadDirectory(currentPath, false);
       return;
     }
-    setLoading(true);
+    setIsNavigating(true);
     try {
       const results = await searchFiles(query.trim());
       const filtered = (results || []).filter((item) => !isMetadataFile(item.name));
@@ -88,13 +105,13 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
     } catch (err) {
       console.error("Failed to search:", err);
     } finally {
-      setLoading(false);
+      setIsNavigating(false);
     }
   };
 
   // Upload Manager
   const handleUploadSuccess = useCallback(() => {
-    loadDirectory(currentPath);
+    loadDirectory(currentPath, false);
     setStorageRefreshTrigger((prev) => prev + 1);
   }, [currentPath, loadDirectory]);
 
@@ -106,7 +123,11 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
   // Navigation
   const handleNavigate = (path: string) => {
     setSearchQuery("");
-    loadDirectory(path);
+    if (currentPath === path) {
+      loadDirectory(path, false);
+    } else {
+      setCurrentPath(path);
+    }
   };
 
   const handleItemClick = (item: FileNode) => {
@@ -121,19 +142,19 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
   const handleCreateFolder = async (folderName: string) => {
     const fullPath = currentPath === "/" ? `/${folderName}` : `${currentPath}/${folderName}`;
     await createFolder(fullPath);
-    loadDirectory(currentPath);
+    loadDirectory(currentPath, false);
   };
 
   // Rename
   const handleRename = async (nodeId: number, newName: string) => {
     await renameNode(nodeId, newName);
-    loadDirectory(currentPath);
+    loadDirectory(currentPath, false);
   };
 
   // Delete
   const handleDeleteConfirm = async (item: FileNode, permanent: boolean) => {
     await deleteNode(item.id, permanent);
-    loadDirectory(currentPath);
+    loadDirectory(currentPath, false);
     setStorageRefreshTrigger((prev) => prev + 1);
   };
 
@@ -163,7 +184,12 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
         />
 
         <main className="flex-1 overflow-y-auto relative">
-          {loading ? (
+          {/* Subtle navigation loading progress bar */}
+          {isNavigating && (
+            <div className="absolute top-0 left-0 right-0 h-0.5 z-30 bg-gradient-to-r from-cyan-400 via-emerald-400 to-indigo-500 animate-pulse pointer-events-none" />
+          )}
+
+          {initialLoading ? (
             <div className="flex flex-col items-center justify-center h-full min-h-[300px]">
               <Loader2 className="w-8 h-8 text-cyan-400 animate-spin mb-3" />
               <p className="text-xs text-neutral-500 font-medium">Decrypting Vault Catalog...</p>
@@ -189,7 +215,7 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
                   <span>Configure Server URL</span>
                 </button>
                 <button
-                  onClick={() => loadDirectory(currentPath)}
+                  onClick={() => loadDirectory(currentPath, false)}
                   className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium text-neutral-300 hover:text-white bg-neutral-900/80 hover:bg-neutral-800 border border-white/10 transition-colors"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
@@ -197,22 +223,26 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
                 </button>
               </div>
             </div>
-          ) : viewMode === "grid" ? (
-            <FileGrid
-              items={items}
-              onItemClick={handleItemClick}
-              onPreview={(item) => setPreviewItem(item)}
-              onRename={(item) => setRenameTarget(item)}
-              onDelete={(item, permanent) => setDeleteTarget({ item, permanent })}
-            />
           ) : (
-            <FileRowList
-              items={items}
-              onItemClick={handleItemClick}
-              onPreview={(item) => setPreviewItem(item)}
-              onRename={(item) => setRenameTarget(item)}
-              onDelete={(item, permanent) => setDeleteTarget({ item, permanent })}
-            />
+            <div className={`transition-opacity duration-150 ${isNavigating ? "opacity-40 pointer-events-none" : "opacity-100"}`}>
+              {viewMode === "grid" ? (
+                <FileGrid
+                  items={items}
+                  onItemClick={handleItemClick}
+                  onPreview={(item) => setPreviewItem(item)}
+                  onRename={(item) => setRenameTarget(item)}
+                  onDelete={(item, permanent) => setDeleteTarget({ item, permanent })}
+                />
+              ) : (
+                <FileRowList
+                  items={items}
+                  onItemClick={handleItemClick}
+                  onPreview={(item) => setPreviewItem(item)}
+                  onRename={(item) => setRenameTarget(item)}
+                  onDelete={(item, permanent) => setDeleteTarget({ item, permanent })}
+                />
+              )}
+            </div>
           )}
         </main>
       </div>
