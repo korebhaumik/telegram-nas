@@ -260,6 +260,10 @@ export function getDownloadUrl(nodeId: number): string {
   return `${getApiBase()}/api/files/download/${nodeId}`;
 }
 
+export function getPreviewUrl(nodeId: number): string {
+  return `${getApiBase()}/api/files/download/${nodeId}?inline=true`;
+}
+
 export function getStreamUrl(nodeId: number): string {
   return `${getApiBase()}/api/files/stream/${nodeId}`;
 }

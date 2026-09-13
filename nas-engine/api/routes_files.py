@@ -1,8 +1,9 @@
 import io
 import re
+import mimetypes
 import logging
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Request, Response, Query, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel
@@ -236,6 +237,7 @@ async def _fetch_and_decrypt_chunk(chunk, file_key: bytes) -> bytes:
 @router.get("/download/{node_id}")
 async def download_file(
     node_id: int,
+    inline: bool = Query(False),
     db: AsyncSession = Depends(get_db),
 ):
     """Streams the complete decrypted file to the user."""
@@ -263,10 +265,21 @@ async def download_file(
             yield chunk_bytes
 
     headers = {
-        "Content-Disposition": f'attachment; filename="{node.name}"',
         "Content-Length": str(node.size),
+        "Accept-Ranges": "bytes",
     }
-    return StreamingResponse(file_streamer(), media_type=node.mime_type, headers=headers)
+    if inline:
+        headers["Content-Disposition"] = "inline"
+    else:
+        headers["Content-Disposition"] = f'attachment; filename="{node.name}"'
+
+    resolved_mime = node.mime_type
+    if not resolved_mime or resolved_mime == "application/octet-stream":
+        guessed, _ = mimetypes.guess_type(node.name)
+        if guessed:
+            resolved_mime = guessed
+
+    return StreamingResponse(file_streamer(), media_type=resolved_mime or "application/octet-stream", headers=headers)
 
 
 @router.get("/stream/{node_id}")
@@ -285,6 +298,12 @@ async def stream_media(
 
     file_size = node.size
     range_header = request.headers.get("range")
+
+    resolved_mime = node.mime_type
+    if not resolved_mime or resolved_mime == "application/octet-stream":
+        guessed, _ = mimetypes.guess_type(node.name)
+        if guessed:
+            resolved_mime = guessed
 
     # Unwrap file key
     file_key = None
@@ -308,7 +327,7 @@ async def stream_media(
 
         return StreamingResponse(
             full_stream(),
-            media_type=node.mime_type,
+            media_type=resolved_mime or "application/octet-stream",
             headers={"Content-Length": str(file_size), "Accept-Ranges": "bytes"}
         )
 
@@ -346,6 +365,6 @@ async def stream_media(
     return StreamingResponse(
         range_stream(),
         status_code=status.HTTP_206_PARTIAL_CONTENT,
-        media_type=node.mime_type,
+        media_type=resolved_mime or "application/octet-stream",
         headers=headers,
     )

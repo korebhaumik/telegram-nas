@@ -83,10 +83,17 @@ async def test_upload_and_download_file(test_client):
     assert node["size"] == len(test_content)
     file_id = node["id"]
 
-    # Test Download
+    # Test Download (attachment default)
     download_resp = await test_client.get(f"/api/files/download/{file_id}")
     assert download_resp.status_code == 200
     assert download_resp.content == test_content
+    assert download_resp.headers["content-disposition"].startswith("attachment")
+
+    # Test Download (inline preview)
+    download_inline_resp = await test_client.get(f"/api/files/download/{file_id}?inline=true")
+    assert download_inline_resp.status_code == 200
+    assert download_inline_resp.content == test_content
+    assert download_inline_resp.headers["content-disposition"].startswith("inline")
 
 
 @pytest.mark.asyncio
