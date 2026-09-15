@@ -14,7 +14,13 @@ from core.crypto import CryptoEngine, get_crypto_engine
 from core.chunker import FileChunker
 from core.cache import ChunkCacheManager
 from core.vfs import VirtualFileSystem, normalize_path
-from telegram_driver.client import TelegramStorageClient
+from telegram_driver.client import (
+    TelegramStorageClient,
+    TelegramAPIError,
+    TelegramAuthError,
+    TelegramPermissionError,
+    TelegramRateLimitError,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/files", tags=["files"])
@@ -162,6 +168,7 @@ async def upload_file(
     """
     Accepts an uploaded file, splits it into encrypted chunks,
     uploads them to Telegram, and registers the node in the VFS.
+    Guarantees atomic rollback on failure to prevent orphaned nodes.
     """
     file_key = CryptoEngine.generate_file_key()
     filename = file.filename or "untitled"
@@ -181,38 +188,90 @@ async def upload_file(
         file_key=file_key,
     )
 
-    # 2. Chunk & Encrypt
-    stream = io.BytesIO(file_bytes)
-    overall_hash = ""
-    for prepared_chunk in chunker.chunk_stream(stream, file_key=file_key):
-        chunk_name = f"{file_node.id}_{prepared_chunk.chunk_index}.bin"
-        tg_file_id, tg_msg_id = await tg_client.upload_chunk(
-            chunk_data=prepared_chunk.encrypted_data,
-            chunk_name=chunk_name,
-            caption=f"TG-NAS Chunk {prepared_chunk.chunk_index} for {filename}",
+    uploaded_chunks: list[tuple[str, Optional[int]]] = []
+
+    # 2. Chunk, Encrypt & Upload
+    try:
+        stream = io.BytesIO(file_bytes)
+        for prepared_chunk in chunker.chunk_stream(stream, file_key=file_key):
+            chunk_name = f"{file_node.id}_{prepared_chunk.chunk_index}.bin"
+            tg_file_id, tg_msg_id = await tg_client.upload_chunk(
+                chunk_data=prepared_chunk.encrypted_data,
+                chunk_name=chunk_name,
+                caption=f"TG-NAS Chunk {prepared_chunk.chunk_index} for {filename}",
+            )
+            uploaded_chunks.append((tg_file_id, tg_msg_id))
+
+            # Cache raw chunk locally for instant repeat access
+            await cache_mgr.put_chunk(tg_file_id, prepared_chunk.encrypted_data)
+
+            # Record chunk in database
+            await vfs.add_chunk_record(
+                session=db,
+                node_id=file_node.id,
+                chunk_index=prepared_chunk.chunk_index,
+                tg_file_id=tg_file_id,
+                tg_message_id=tg_msg_id,
+                plaintext_size=prepared_chunk.plaintext_size,
+                encrypted_size=prepared_chunk.encrypted_size,
+                iv=prepared_chunk.iv,
+                tag=prepared_chunk.tag,
+                sha256_hash=prepared_chunk.sha256_hash,
+            )
+
+        return {
+            "status": "success",
+            "node": file_node.to_dict(),
+        }
+
+    except Exception as exc:
+        logger.error(
+            "Upload failed for '%s' (%d bytes): %s. Rolling back file node and partial chunks...",
+            filename,
+            file_size,
+            exc,
         )
+        # Rollback: delete the created file node and any chunk rows from the DB
+        try:
+            await vfs.delete_node(db, file_node.id, permanent=True)
+        except Exception as rollback_err:
+            logger.error("Failed to rollback file node %s: %s", file_node.id, rollback_err)
 
-        # Cache raw chunk locally for instant repeat access
-        await cache_mgr.put_chunk(tg_file_id, prepared_chunk.encrypted_data)
+        # Cleanup: delete any chunks uploaded to Telegram during this attempt
+        for tg_file_id, tg_msg_id in uploaded_chunks:
+            try:
+                if tg_msg_id:
+                    await tg_client.delete_message(tg_msg_id)
+                await cache_mgr.remove_chunk(tg_file_id)
+            except Exception as cleanup_err:
+                logger.warning("Failed to clean up uploaded chunk %s: %s", tg_file_id, cleanup_err)
 
-        # Record chunk in database
-        await vfs.add_chunk_record(
-            session=db,
-            node_id=file_node.id,
-            chunk_index=prepared_chunk.chunk_index,
-            tg_file_id=tg_file_id,
-            tg_message_id=tg_msg_id,
-            plaintext_size=prepared_chunk.plaintext_size,
-            encrypted_size=prepared_chunk.encrypted_size,
-            iv=prepared_chunk.iv,
-            tag=prepared_chunk.tag,
-            sha256_hash=prepared_chunk.sha256_hash,
-        )
-
-    return {
-        "status": "success",
-        "node": file_node.to_dict(),
-    }
+        # Map to structured HTTP error responses
+        if isinstance(exc, TelegramAuthError):
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Telegram authentication failed: TELEGRAM_BOT_TOKEN is invalid or revoked. Check .env and @BotFather.",
+            )
+        elif isinstance(exc, TelegramPermissionError):
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Telegram channel error: {exc.description}. Ensure TELEGRAM_CHANNEL_ID is valid and bot is an admin.",
+            )
+        elif isinstance(exc, TelegramRateLimitError):
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Telegram rate limit exceeded. Please wait a moment and retry.",
+            )
+        elif isinstance(exc, TelegramAPIError):
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Telegram storage error ({exc.endpoint}): {exc.description}",
+            )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"File upload failed: {str(exc)}",
+            )
 
 
 async def _fetch_and_decrypt_chunk(chunk, file_key: bytes) -> bytes:

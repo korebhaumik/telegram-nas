@@ -186,3 +186,53 @@ async def test_webdav_swallows_os_metadata_files(test_client):
     names = [i["name"] for i in list_resp.json()["items"]]
     assert "._sample.txt" not in names
     assert ".DS_Store" not in names
+
+
+@pytest.mark.asyncio
+async def test_upload_failure_rollback_on_auth_error(test_client, monkeypatch):
+    from api.routes_files import tg_client
+    from telegram_driver.client import TelegramAuthError
+
+    async def mock_upload_fail(*args, **kwargs):
+        raise TelegramAuthError("sendDocument", 401, "Unauthorized")
+
+    monkeypatch.setattr(tg_client, "upload_chunk", mock_upload_fail)
+
+    test_bytes = b"This content should fail to upload and be rolled back."
+    files = {
+        "file": ("doomed_file.txt", io.BytesIO(test_bytes), "text/plain")
+    }
+    resp = await test_client.post("/api/files/upload", files=files, data={"parent_path": "/"})
+    assert resp.status_code == 502
+    assert "Telegram authentication" in resp.json()["detail"]
+
+    # Verify no orphaned node exists in the DB or list_dir
+    list_resp = await test_client.get("/api/files?path=/")
+    assert list_resp.status_code == 200
+    items = [item["name"] for item in list_resp.json()["items"]]
+    assert "doomed_file.txt" not in items
+
+
+@pytest.mark.asyncio
+async def test_upload_failure_rollback_on_permission_error(test_client, monkeypatch):
+    from api.routes_files import tg_client
+    from telegram_driver.client import TelegramPermissionError
+
+    async def mock_upload_perm_fail(*args, **kwargs):
+        raise TelegramPermissionError("sendDocument", 400, "chat not found")
+
+    monkeypatch.setattr(tg_client, "upload_chunk", mock_upload_perm_fail)
+
+    test_bytes = b"This content should also fail and rollback."
+    files = {
+        "file": ("channel_fail.txt", io.BytesIO(test_bytes), "text/plain")
+    }
+    resp = await test_client.post("/api/files/upload", files=files, data={"parent_path": "/"})
+    assert resp.status_code == 502
+    assert "Telegram channel error" in resp.json()["detail"]
+
+    # Verify no orphaned node exists
+    list_resp = await test_client.get("/api/files?path=/")
+    assert list_resp.status_code == 200
+    items = [item["name"] for item in list_resp.json()["items"]]
+    assert "channel_fail.txt" not in items

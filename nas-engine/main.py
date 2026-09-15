@@ -21,6 +21,7 @@ from database.session import init_db, close_db
 from api.routes_files import router as files_router
 from api.routes_system import router as system_router
 from telegram_driver.bot import create_bot_dispatcher
+from telegram_driver.client import TelegramStorageClient, TelegramAuthError, TelegramAPIError
 from watcher.sync_daemon import LocalSyncDaemon
 from webdav_server.provider import get_webdav_app, start_webdav_server, stop_webdav_server
 
@@ -68,11 +69,38 @@ async def lifespan(app: FastAPI):
         daemon = LocalSyncDaemon()
         sync_daemon_task = asyncio.create_task(daemon.start())
 
-    # 4. Start Telegram Bot Polling (if bot token configured)
-    bot, dp = create_bot_dispatcher()
-    if bot:
-        logger.info("Starting Telegram Bot Polling...")
-        bot_polling_task = asyncio.create_task(dp.start_polling(bot, handle_signals=False))
+    # 4. Telegram Client Health Check & Bot Polling
+    tg_client = TelegramStorageClient()
+    telegram_online = False
+    try:
+        await tg_client.verify_credentials()
+        telegram_online = True
+    except TelegramAuthError:
+        logger.critical(
+            "\n" + "=" * 70 + "\n"
+            "🛑 CRITICAL: TELEGRAM BOT AUTHENTICATION FAILED!\n"
+            "TELEGRAM_BOT_TOKEN is invalid or revoked. Telegram storage chunk uploads\n"
+            "and bot features will not function until updated in .env and verified.\n"
+            + "=" * 70
+        )
+    except TelegramAPIError as e:
+        logger.warning(
+            "\n" + "=" * 70 + "\n"
+            "⚠️ WARNING: TELEGRAM API ISSUE: %s\n"
+            "Check network connectivity and Telegram channel configuration.\n"
+            + "=" * 70,
+            e,
+        )
+    except Exception as e:
+        logger.warning("Telegram health check encountered an issue: %s", e)
+
+    if telegram_online:
+        bot, dp = create_bot_dispatcher()
+        if bot:
+            logger.info("Starting Telegram Bot Polling...")
+            bot_polling_task = asyncio.create_task(dp.start_polling(bot, handle_signals=False))
+    else:
+        logger.warning("Telegram Bot Polling skipped due to unverified Telegram credentials.")
 
     logger.info("🛡️ Telegram-NAS is fully online!")
     logger.info("👉 Web Dashboard / API: http://%s:%s", settings.SERVER_HOST, settings.resolved_server_port)

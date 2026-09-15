@@ -52,6 +52,15 @@ class ChunkCacheManager:
         except Exception:
             pass
 
+    async def remove_chunk(self, chunk_identifier: str):
+        """Removes a chunk from the disk cache."""
+        chunk_path = self._get_chunk_path(chunk_identifier)
+        try:
+            if chunk_path.exists():
+                chunk_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+
     async def prune_if_exceeded(self):
         """Prunes oldest accessed files if total cache size exceeds max_size_bytes."""
         total_size = 0

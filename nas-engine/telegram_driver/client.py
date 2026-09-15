@@ -8,6 +8,30 @@ from config import settings
 logger = logging.getLogger(__name__)
 
 
+class TelegramAPIError(RuntimeError):
+    """Base exception for Telegram API errors."""
+    def __init__(self, endpoint: str, error_code: Optional[int], description: str):
+        self.endpoint = endpoint
+        self.error_code = error_code
+        self.description = description
+        super().__init__(f"Telegram API error ({endpoint}) [HTTP {error_code or 'Unknown'}]: {description}")
+
+
+class TelegramAuthError(TelegramAPIError):
+    """Raised when Telegram Bot Token is invalid or unauthorized (HTTP 401)."""
+    pass
+
+
+class TelegramPermissionError(TelegramAPIError):
+    """Raised when bot lacks permissions to chat/channel or chat not found (HTTP 400/403)."""
+    pass
+
+
+class TelegramRateLimitError(TelegramAPIError):
+    """Raised when Telegram flood wait retries are exceeded (HTTP 429)."""
+    pass
+
+
 class TelegramStorageClient:
     """
     Async client for Telegram Bot API handling chunk uploads, downloads,
@@ -55,6 +79,31 @@ class TelegramStorageClient:
         if self._client and not self._client.is_closed:
             await self._client.aclose()
 
+    async def verify_credentials(self) -> dict:
+        """
+        Validates the Telegram Bot credentials with getMe.
+        Returns bot info dict or raises TelegramAPIError.
+        """
+        if self.mock_mode:
+            logger.info("Telegram client in mock mode - skipping live credential verification.")
+            return {"id": 0, "is_bot": True, "username": "mock_bot", "first_name": "Mock Bot"}
+
+        try:
+            res = await self._execute_request("GET", "getMe")
+            bot_user = res.get("result", {})
+            logger.info(
+                "✅ Telegram Bot authenticated successfully as @%s (ID: %s, Name: '%s')",
+                bot_user.get("username"),
+                bot_user.get("id"),
+                bot_user.get("first_name"),
+            )
+            return bot_user
+        except TelegramAuthError:
+            raise
+        except Exception as e:
+            logger.error("Failed to verify Telegram credentials: %s", e)
+            raise
+
     async def _execute_request(self, method: str, endpoint: str, **kwargs) -> dict:
         url = f"{self.base_url}/bot{self.token}/{endpoint}"
         client = await self.get_client()
@@ -63,26 +112,55 @@ class TelegramStorageClient:
         for attempt in range(max_retries):
             try:
                 response = await client.request(method, url, **kwargs)
-                data = response.json()
+                try:
+                    data = response.json()
+                except Exception:
+                    data = {}
 
-                if response.status_code == 429:
+                status_code = response.status_code
+                error_code = data.get("error_code", status_code)
+                error_desc = data.get("description", response.text or "Unknown Telegram error")
+
+                if status_code == 429:
                     retry_after = data.get("parameters", {}).get("retry_after", 2)
-                    logger.warning("Telegram flood limit hit (429). Retrying after %s seconds...", retry_after)
+                    logger.warning("Telegram flood limit hit (429) on %s. Retrying in %ss (attempt %d/%d)...", endpoint, retry_after, attempt + 1, max_retries)
                     await asyncio.sleep(retry_after)
                     continue
 
                 if not data.get("ok"):
-                    error_desc = data.get("description", "Unknown Telegram error")
-                    raise RuntimeError(f"Telegram API error ({endpoint}): {error_desc}")
+                    desc_lower = error_desc.lower()
+                    if status_code == 401 or error_code == 401 or "unauthorized" in desc_lower:
+                        logger.critical(
+                            "🛑 Telegram Authentication Failed (HTTP 401 Unauthorized) on endpoint '%s'. "
+                            "TELEGRAM_BOT_TOKEN in .env is invalid or revoked. Please verify or regenerate it with @BotFather.",
+                            endpoint,
+                        )
+                        raise TelegramAuthError(endpoint, error_code, error_desc)
+
+                    if status_code in (400, 403) or any(phrase in desc_lower for phrase in ("chat not found", "bot is not a member", "not enough rights", "bot was blocked", "cannot send messages")):
+                        logger.error(
+                            "⛔ Telegram Channel/Chat Access Error on '%s': %s. "
+                            "Ensure TELEGRAM_CHANNEL_ID ('%s') is correct and the bot has been added as an Administrator.",
+                            endpoint,
+                            error_desc,
+                            self.channel_id,
+                        )
+                        raise TelegramPermissionError(endpoint, error_code, error_desc)
+
+                    logger.error("Telegram API returned failure on '%s' [code %s]: %s", endpoint, error_code, error_desc)
+                    raise TelegramAPIError(endpoint, error_code, error_desc)
 
                 return data
 
+            except (TelegramAPIError, RuntimeError):
+                raise
             except httpx.RequestError as e:
                 if attempt == max_retries - 1:
-                    raise RuntimeError(f"Failed to communicate with Telegram API: {e}")
+                    logger.error("Failed to communicate with Telegram API after %d attempts: %s", max_retries, e)
+                    raise TelegramAPIError(endpoint, None, f"Network error: {e}")
                 await asyncio.sleep(2 ** attempt)
 
-        raise RuntimeError("Max retries exceeded while calling Telegram API")
+        raise TelegramRateLimitError(endpoint, 429, "Max retries exceeded due to Telegram rate limiting")
 
     async def upload_chunk(
         self,

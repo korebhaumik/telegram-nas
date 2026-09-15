@@ -11,7 +11,12 @@ from database.session import async_session_factory
 from core.crypto import CryptoEngine
 from core.chunker import FileChunker
 from core.vfs import VirtualFileSystem
-from telegram_driver.client import TelegramStorageClient
+from telegram_driver.client import (
+    TelegramStorageClient,
+    TelegramAPIError,
+    TelegramAuthError,
+    TelegramPermissionError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -187,6 +192,7 @@ async def handle_direct_file_upload(message: types.Message, bot: Bot):
 
         file_key = CryptoEngine.generate_file_key()
 
+        uploaded_chunks: list[tuple[str, Optional[int]]] = []
         async with async_session_factory() as session:
             # Create file node in /Inbox
             file_node = await vfs.create_file_node(
@@ -198,27 +204,47 @@ async def handle_direct_file_upload(message: types.Message, bot: Bot):
                 file_key=file_key,
             )
 
-            # Split, encrypt, and upload chunks
-            stream = io.BytesIO(raw_bytes)
-            for chunk in chunker.chunk_stream(stream, file_key=file_key):
-                chunk_name = f"{file_node.id}_{chunk.chunk_index}.bin"
-                tg_file_id, tg_msg_id = await tg_client.upload_chunk(
-                    chunk.encrypted_data,
-                    chunk_name=chunk_name,
-                    caption=f"Encrypted Chunk {chunk.chunk_index} for {filename}"
+            try:
+                # Split, encrypt, and upload chunks
+                stream = io.BytesIO(raw_bytes)
+                for chunk in chunker.chunk_stream(stream, file_key=file_key):
+                    chunk_name = f"{file_node.id}_{chunk.chunk_index}.bin"
+                    tg_file_id, tg_msg_id = await tg_client.upload_chunk(
+                        chunk.encrypted_data,
+                        chunk_name=chunk_name,
+                        caption=f"Encrypted Chunk {chunk.chunk_index} for {filename}",
+                    )
+                    uploaded_chunks.append((tg_file_id, tg_msg_id))
+                    await vfs.add_chunk_record(
+                        session=session,
+                        node_id=file_node.id,
+                        chunk_index=chunk.chunk_index,
+                        tg_file_id=tg_file_id,
+                        tg_message_id=tg_msg_id,
+                        plaintext_size=chunk.plaintext_size,
+                        encrypted_size=chunk.encrypted_size,
+                        iv=chunk.iv,
+                        tag=chunk.tag,
+                        sha256_hash=chunk.sha256_hash,
+                    )
+            except Exception as upload_err:
+                logger.error(
+                    "Bot upload failed for '%s': %s. Rolling back file node and partial chunks...",
+                    filename,
+                    upload_err,
                 )
-                await vfs.add_chunk_record(
-                    session=session,
-                    node_id=file_node.id,
-                    chunk_index=chunk.chunk_index,
-                    tg_file_id=tg_file_id,
-                    tg_message_id=tg_msg_id,
-                    plaintext_size=chunk.plaintext_size,
-                    encrypted_size=chunk.encrypted_size,
-                    iv=chunk.iv,
-                    tag=chunk.tag,
-                    sha256_hash=chunk.sha256_hash,
-                )
+                try:
+                    await vfs.delete_node(session, file_node.id, permanent=True)
+                except Exception as rollback_err:
+                    logger.error("Failed to delete node %s during bot rollback: %s", file_node.id, rollback_err)
+
+                for tg_file_id, tg_msg_id in uploaded_chunks:
+                    if tg_msg_id:
+                        try:
+                            await tg_client.delete_message(tg_msg_id)
+                        except Exception:
+                            pass
+                raise upload_err
 
         await status_msg.edit_text(
             f"✅ <b>Successfully stored!</b>\n"
@@ -230,7 +256,12 @@ async def handle_direct_file_upload(message: types.Message, bot: Bot):
 
     except Exception as e:
         logger.error("Error processing file upload from bot: %s", e, exc_info=True)
-        await status_msg.edit_text(f"❌ Failed to process upload: {e}")
+        if isinstance(e, TelegramAuthError):
+            await status_msg.edit_text("❌ <b>Upload failed</b>: Telegram bot token is unauthorized. Please verify .env.", parse_mode=ParseMode.HTML)
+        elif isinstance(e, TelegramPermissionError):
+            await status_msg.edit_text(f"❌ <b>Upload failed</b>: Bot cannot access storage channel ({e.description}).", parse_mode=ParseMode.HTML)
+        else:
+            await status_msg.edit_text(f"❌ Failed to process upload: {e}")
 
 
 def create_bot_dispatcher() -> Tuple[Optional[Bot], Dispatcher]:

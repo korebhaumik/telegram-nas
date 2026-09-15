@@ -320,6 +320,7 @@ class WebDAVUploadBuffer(io.BytesIO):
                 return
 
             file_key = self.provider.crypto.generate_file_key()
+            uploaded_chunks: list[tuple[str, Optional[int]]] = []
             async with async_session_factory() as session:
                 file_node = await self.provider.vfs.create_file_node(
                     session=session,
@@ -330,27 +331,48 @@ class WebDAVUploadBuffer(io.BytesIO):
                 )
 
                 if data:
-                    stream = io.BytesIO(data)
-                    for chunk in self.provider.chunker.chunk_stream(stream, file_key=file_key):
-                        chunk_name = f"{file_node.id}_{chunk.chunk_index}.bin"
-                        tg_file_id, tg_msg_id = await self.provider.tg_client.upload_chunk(
-                            chunk_data=chunk.encrypted_data,
-                            chunk_name=chunk_name,
-                            caption=f"WebDAV chunk {chunk.chunk_index} for {filename}",
+                    try:
+                        stream = io.BytesIO(data)
+                        for chunk in self.provider.chunker.chunk_stream(stream, file_key=file_key):
+                            chunk_name = f"{file_node.id}_{chunk.chunk_index}.bin"
+                            tg_file_id, tg_msg_id = await self.provider.tg_client.upload_chunk(
+                                chunk_data=chunk.encrypted_data,
+                                chunk_name=chunk_name,
+                                caption=f"WebDAV chunk {chunk.chunk_index} for {filename}",
+                            )
+                            uploaded_chunks.append((tg_file_id, tg_msg_id))
+                            await self.provider.cache_mgr.put_chunk(tg_file_id, chunk.encrypted_data)
+                            await self.provider.vfs.add_chunk_record(
+                                session=session,
+                                node_id=file_node.id,
+                                chunk_index=chunk.chunk_index,
+                                tg_file_id=tg_file_id,
+                                tg_message_id=tg_msg_id,
+                                plaintext_size=chunk.plaintext_size,
+                                encrypted_size=chunk.encrypted_size,
+                                iv=chunk.iv,
+                                tag=chunk.tag,
+                                sha256_hash=chunk.sha256_hash,
+                            )
+                    except Exception as upload_err:
+                        logger.error(
+                            "WebDAV upload failed for '%s': %s. Rolling back file node and partial chunks...",
+                            filename,
+                            upload_err,
                         )
-                        await self.provider.cache_mgr.put_chunk(tg_file_id, chunk.encrypted_data)
-                        await self.provider.vfs.add_chunk_record(
-                            session=session,
-                            node_id=file_node.id,
-                            chunk_index=chunk.chunk_index,
-                            tg_file_id=tg_file_id,
-                            tg_message_id=tg_msg_id,
-                            plaintext_size=chunk.plaintext_size,
-                            encrypted_size=chunk.encrypted_size,
-                            iv=chunk.iv,
-                            tag=chunk.tag,
-                            sha256_hash=chunk.sha256_hash,
-                        )
+                        try:
+                            await self.provider.vfs.delete_node(session, file_node.id, permanent=True)
+                        except Exception as rollback_err:
+                            logger.error("Failed to delete node %s during WebDAV rollback: %s", file_node.id, rollback_err)
+
+                        for tg_file_id, tg_msg_id in uploaded_chunks:
+                            try:
+                                if tg_msg_id:
+                                    await self.provider.tg_client.delete_message(tg_msg_id)
+                                await self.provider.cache_mgr.remove_chunk(tg_file_id)
+                            except Exception:
+                                pass
+                        raise
 
         run_async(_commit_upload())
 
