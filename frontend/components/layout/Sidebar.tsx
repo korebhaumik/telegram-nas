@@ -18,7 +18,7 @@ import {
   X
 } from "lucide-react";
 import { formatBytes } from "@/lib/utils";
-import { fetchSystemStats, getEffectiveApiUrl, isCustomServerUrlSet, getFinderMountUrl } from "@/lib/api";
+import { fetchSystemStats, getEffectiveApiUrl, isCustomServerUrlSet, getFinderMountUrl, isLocalUrl } from "@/lib/api";
 import { SystemStatsResponse } from "@/lib/types";
 import ServerConnectModal from "@/components/modals/ServerConnectModal";
 
@@ -230,7 +230,9 @@ export default function Sidebar({
                 {customServerActive ? "Remote Server" : "Server Connection"}
               </span>
               <span className="text-[11px] text-neutral-300 font-mono truncate max-w-[130px] group-hover:text-white transition-colors">
-                {customServerActive ? effectiveUrl.replace(/^https?:\/\//, "") : "Default (Local)"}
+                {customServerActive 
+                  ? effectiveUrl.replace(/^https?:\/\//, "") 
+                  : `Default (${isLocalUrl(effectiveUrl) ? "Local" : "Cloud"})`}
               </span>
             </div>
           </div>

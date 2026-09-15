@@ -1,3 +1,4 @@
+import asyncio
 import io
 import re
 import mimetypes
@@ -166,34 +167,34 @@ async def upload_file(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Accepts an uploaded file, splits it into encrypted chunks,
+    Accepts an uploaded file, splits it into encrypted chunks via streaming (O(1) memory),
     uploads them to Telegram, and registers the node in the VFS.
     Guarantees atomic rollback on failure to prevent orphaned nodes.
+    Aware of configurable CHUNK_SIZE_MB from .env.
     """
     file_key = CryptoEngine.generate_file_key()
     filename = file.filename or "untitled"
     mime_type = file.content_type or "application/octet-stream"
 
-    # Temporary buffer or spool for upload processing
-    file_bytes = await file.read()
-    file_size = len(file_bytes)
-
-    # 1. Register FileNode
+    # 1. Register FileNode with initial zero size
     file_node = await vfs.create_file_node(
         session=db,
         parent_path=parent_path,
         filename=filename,
-        size=file_size,
+        size=0,
         mime_type=mime_type,
         file_key=file_key,
     )
 
     uploaded_chunks: list[tuple[str, Optional[int]]] = []
+    total_plaintext_bytes = 0
 
-    # 2. Chunk, Encrypt & Upload
+    # 2. Stream, Chunk, Encrypt & Upload with O(1) RAM footprint
     try:
-        stream = io.BytesIO(file_bytes)
-        for prepared_chunk in chunker.chunk_stream(stream, file_key=file_key):
+        async for prepared_chunk in chunker.chunk_async_stream(
+            file, file_key=file_key, chunk_size_bytes=settings.chunk_size_bytes
+        ):
+            total_plaintext_bytes += prepared_chunk.plaintext_size
             chunk_name = f"{file_node.id}_{prepared_chunk.chunk_index}.bin"
             tg_file_id, tg_msg_id = await tg_client.upload_chunk(
                 chunk_data=prepared_chunk.encrypted_data,
@@ -219,6 +220,15 @@ async def upload_file(
                 sha256_hash=prepared_chunk.sha256_hash,
             )
 
+            # Gentle pacing to avoid triggering Telegram HTTP 429 on large multi-chunk uploads
+            if prepared_chunk.chunk_index > 0 and prepared_chunk.chunk_index % 5 == 0:
+                await asyncio.sleep(0.2)
+
+        # Update final size and overall hash
+        file_node.size = total_plaintext_bytes
+        file_node.sha256_hash = chunker.last_async_overall_hash
+        await db.commit()
+
         return {
             "status": "success",
             "node": file_node.to_dict(),
@@ -226,9 +236,9 @@ async def upload_file(
 
     except Exception as exc:
         logger.error(
-            "Upload failed for '%s' (%d bytes): %s. Rolling back file node and partial chunks...",
+            "Upload failed for '%s' (%d bytes processed): %s. Rolling back file node and partial chunks...",
             filename,
-            file_size,
+            total_plaintext_bytes,
             exc,
         )
         # Rollback: delete the created file node and any chunk rows from the DB
@@ -405,13 +415,10 @@ async def stream_media(
         )
 
     content_length = (end_byte - start_byte) + 1
-    needed_chunk_ranges = chunker.calculate_range_chunks(file_size, start_byte, end_byte)
+    needed_chunk_ranges = chunker.calculate_range_from_chunk_records(node.chunks, start_byte, end_byte)
 
     async def range_stream():
-        for chunk_idx, slice_start, slice_end in needed_chunk_ranges:
-            chunk = chunks_dict.get(chunk_idx)
-            if not chunk:
-                continue
+        for chunk, slice_start, slice_end in needed_chunk_ranges:
             chunk_data = await _fetch_and_decrypt_chunk(chunk, file_key)
             yield chunk_data[slice_start : slice_end + 1]
 

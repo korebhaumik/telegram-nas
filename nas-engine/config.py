@@ -49,7 +49,7 @@ class Settings(BaseSettings):
     # Storage Paths
     DATABASE_URL: str = f"sqlite+aiosqlite:///{BASE_DIR / 'data' / 'telegram_nas.db'}"
     CACHE_DIR: str = str(BASE_DIR / "data" / "cache")
-    MAX_CACHE_SIZE_GB: int = 10
+    MAX_CACHE_SIZE_GB: int = 5
 
     # Local Sync Watcher
     WATCHER_ENABLED: bool = False
@@ -63,7 +63,9 @@ class Settings(BaseSettings):
 
     @property
     def chunk_size_bytes(self) -> int:
-        return self.CHUNK_SIZE_MB * 1024 * 1024
+        # Clamp chunk size between 1MB and 49MB (Telegram Bot API limit is 50MB)
+        clamped_mb = max(1, min(49, self.CHUNK_SIZE_MB))
+        return clamped_mb * 1024 * 1024
 
     @property
     def resolved_cache_dir(self) -> Path:

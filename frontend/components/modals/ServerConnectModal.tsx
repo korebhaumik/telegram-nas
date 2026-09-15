@@ -23,7 +23,9 @@ import {
   clearCustomServerUrl, 
   testServerConnection,
   ConnectionTestResult,
-  getEffectiveApiUrl
+  getEffectiveApiUrl,
+  getDefaultApiUrl,
+  isLocalUrl
 } from "@/lib/api";
 import { formatBytes } from "@/lib/utils";
 
@@ -99,7 +101,10 @@ export default function ServerConnectModal({ isOpen, onClose, onConnected }: Ser
   };
 
   const effectiveUrl = getEffectiveApiUrl();
+  const defaultUrl = getDefaultApiUrl();
   const isCustomActive = Boolean(getCustomServerUrl().trim());
+  const isEffectiveLocal = isLocalUrl(effectiveUrl);
+  const isDefaultLocal = isLocalUrl(defaultUrl);
 
   const modalContent = (
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
@@ -136,7 +141,9 @@ export default function ServerConnectModal({ isOpen, onClose, onConnected }: Ser
               <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${isCustomActive ? "bg-cyan-400 animate-pulse" : "bg-emerald-400"}`} />
               <div className="flex flex-col min-w-0">
                 <span className="text-[10px] text-neutral-400 font-semibold uppercase tracking-wider">
-                  {isCustomActive ? "Active: Custom Remote Server" : "Active: Default Engine (Local)"}
+                  {isCustomActive 
+                    ? (isEffectiveLocal ? "Active: Custom Server (Local)" : "Active: Custom Remote Server") 
+                    : `Active: Default Engine (${isEffectiveLocal ? "Local" : "Cloud"})`}
                 </span>
                 <span className="font-mono text-neutral-200 truncate max-w-[240px] sm:max-w-md text-xs sm:text-[13px] mt-0.5" title={effectiveUrl}>
                   {effectiveUrl}
@@ -303,7 +310,7 @@ export default function ServerConnectModal({ isOpen, onClose, onConnected }: Ser
               onClick={handleResetDefault}
               className="text-xs text-neutral-400 hover:text-white transition-colors text-center sm:text-left py-1 sm:py-0"
             >
-              Use Default (Local)
+              Use Default ({isDefaultLocal ? "Local" : "Cloud"})
             </button>
             <div className="flex items-center gap-2.5">
               <button

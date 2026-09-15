@@ -1,4 +1,5 @@
 import io
+import tempfile
 import asyncio
 import time
 from datetime import datetime, timezone
@@ -176,30 +177,30 @@ class TelegramDAVFile(DAVNonCollection):
         return True
 
     def get_content(self):
-        """Streams decrypted bytes to the WebDAV client."""
+        """Streams decrypted bytes to the WebDAV client with bounded memory."""
         async def _download_all():
             async with async_session_factory() as session:
                 node = await self.provider.vfs.get_node_by_id(session, self.node_id)
                 if not node:
-                    return b""
+                    return io.BytesIO(b"")
 
                 file_key = None
                 if node.encrypted_cek is not None and node.cek_iv is not None:
                     file_key = self.provider.crypto.unwrap_file_key(node.encrypted_cek, node.cek_iv)
 
                 chunks = sorted(node.chunks, key=lambda c: c.chunk_index)
-                buf = bytearray()
+                spool = tempfile.SpooledTemporaryFile(max_size=10 * 1024 * 1024, mode="w+b")
                 for chunk in chunks:
                     data = await self.provider.cache_mgr.get_chunk(chunk.tg_file_id)
                     if not data:
                         data = await self.provider.tg_client.download_chunk(chunk.tg_file_id)
                         await self.provider.cache_mgr.put_chunk(chunk.tg_file_id, data)
                     decrypted = self.provider.crypto.decrypt_chunk(data, chunk.iv, key=file_key)
-                    buf.extend(decrypted)
-                return bytes(buf)
+                    spool.write(decrypted)
+                spool.seek(0)
+                return spool
 
-        content_bytes = run_async(_download_all())
-        return io.BytesIO(content_bytes)
+        return run_async(_download_all())
 
     def begin_write(self, content_type=None):
         """Returns a buffer for Finder to write content into."""
@@ -293,86 +294,112 @@ class TelegramDAVFile(DAVNonCollection):
         return self.handle_move(dest_path) if is_move else self.handle_copy(dest_path, False)
 
 
-class WebDAVUploadBuffer(io.BytesIO):
-    """In-memory buffer that uploads encrypted chunks when closed."""
+class WebDAVUploadBuffer:
+    """
+    Spool-backed buffer that spills to disk if >10MB to avoid OOM on constrained RAM (e.g. 512MB).
+    Streams encrypted chunks in chunk_size_bytes increments without buffering the full file in memory.
+    """
     def __init__(self, path: str, provider: "TelegramDAVProvider"):
-        super().__init__()
         self.vfs_path = path
         self.provider = provider
+        self._spool = tempfile.SpooledTemporaryFile(max_size=10 * 1024 * 1024, mode="w+b")
+        self._closed = False
+
+    def write(self, b: bytes):
+        return self._spool.write(b)
+
+    def tell(self):
+        return self._spool.tell()
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET):
+        return self._spool.seek(offset, whence)
+
+    def flush(self):
+        return self._spool.flush()
 
     def close(self):
-        data = self.getvalue()
-        super().close()
+        if self._closed:
+            return
+        self._closed = True
 
-        if not data and self.vfs_path.endswith("/"):
+        self._spool.seek(0, io.SEEK_END)
+        data_size = self._spool.tell()
+        self._spool.seek(0)
+
+        if data_size == 0 and self.vfs_path.endswith("/"):
+            self._spool.close()
             return
 
         async def _commit_upload():
-            parts = [p for p in self.vfs_path.strip().split("/") if p]
-            if not parts:
-                return
-            filename = parts[-1]
-            parent_dir = "/" + "/".join(parts[:-1]) if len(parts) > 1 else "/"
+            try:
+                parts = [p for p in self.vfs_path.strip().split("/") if p]
+                if not parts:
+                    return
+                filename = parts[-1]
+                parent_dir = "/" + "/".join(parts[:-1]) if len(parts) > 1 else "/"
 
-            # Ignore and swallow OS metadata uploads (.DS_Store, ._*)
-            if is_os_metadata_file(filename):
-                logger.debug("Swallowed OS metadata file upload: %s (%d bytes)", self.vfs_path, len(data))
-                return
+                # Ignore and swallow OS metadata uploads (.DS_Store, ._*)
+                if is_os_metadata_file(filename):
+                    logger.debug("Swallowed OS metadata file upload: %s (%d bytes)", self.vfs_path, data_size)
+                    return
 
-            file_key = self.provider.crypto.generate_file_key()
-            uploaded_chunks: list[tuple[str, Optional[int]]] = []
-            async with async_session_factory() as session:
-                file_node = await self.provider.vfs.create_file_node(
-                    session=session,
-                    parent_path=parent_dir,
-                    filename=filename,
-                    size=len(data),
-                    file_key=file_key,
-                )
+                file_key = self.provider.crypto.generate_file_key()
+                uploaded_chunks: list[tuple[str, Optional[int]]] = []
+                async with async_session_factory() as session:
+                    file_node = await self.provider.vfs.create_file_node(
+                        session=session,
+                        parent_path=parent_dir,
+                        filename=filename,
+                        size=data_size,
+                        file_key=file_key,
+                    )
 
-                if data:
-                    try:
-                        stream = io.BytesIO(data)
-                        for chunk in self.provider.chunker.chunk_stream(stream, file_key=file_key):
-                            chunk_name = f"{file_node.id}_{chunk.chunk_index}.bin"
-                            tg_file_id, tg_msg_id = await self.provider.tg_client.upload_chunk(
-                                chunk_data=chunk.encrypted_data,
-                                chunk_name=chunk_name,
-                                caption=f"WebDAV chunk {chunk.chunk_index} for {filename}",
-                            )
-                            uploaded_chunks.append((tg_file_id, tg_msg_id))
-                            await self.provider.cache_mgr.put_chunk(tg_file_id, chunk.encrypted_data)
-                            await self.provider.vfs.add_chunk_record(
-                                session=session,
-                                node_id=file_node.id,
-                                chunk_index=chunk.chunk_index,
-                                tg_file_id=tg_file_id,
-                                tg_message_id=tg_msg_id,
-                                plaintext_size=chunk.plaintext_size,
-                                encrypted_size=chunk.encrypted_size,
-                                iv=chunk.iv,
-                                tag=chunk.tag,
-                                sha256_hash=chunk.sha256_hash,
-                            )
-                    except Exception as upload_err:
-                        logger.error(
-                            "WebDAV upload failed for '%s': %s. Rolling back file node and partial chunks...",
-                            filename,
-                            upload_err,
-                        )
+                    if data_size > 0:
                         try:
-                            await self.provider.vfs.delete_node(session, file_node.id, permanent=True)
-                        except Exception as rollback_err:
-                            logger.error("Failed to delete node %s during WebDAV rollback: %s", file_node.id, rollback_err)
-
-                        for tg_file_id, tg_msg_id in uploaded_chunks:
+                            for chunk in self.provider.chunker.chunk_stream(
+                                self._spool, file_key=file_key, chunk_size_bytes=settings.chunk_size_bytes
+                            ):
+                                chunk_name = f"{file_node.id}_{chunk.chunk_index}.bin"
+                                tg_file_id, tg_msg_id = await self.provider.tg_client.upload_chunk(
+                                    chunk_data=chunk.encrypted_data,
+                                    chunk_name=chunk_name,
+                                    caption=f"WebDAV chunk {chunk.chunk_index} for {filename}",
+                                )
+                                uploaded_chunks.append((tg_file_id, tg_msg_id))
+                                await self.provider.cache_mgr.put_chunk(tg_file_id, chunk.encrypted_data)
+                                await self.provider.vfs.add_chunk_record(
+                                    session=session,
+                                    node_id=file_node.id,
+                                    chunk_index=chunk.chunk_index,
+                                    tg_file_id=tg_file_id,
+                                    tg_message_id=tg_msg_id,
+                                    plaintext_size=chunk.plaintext_size,
+                                    encrypted_size=chunk.encrypted_size,
+                                    iv=chunk.iv,
+                                    tag=chunk.tag,
+                                    sha256_hash=chunk.sha256_hash,
+                                )
+                        except Exception as upload_err:
+                            logger.error(
+                                "WebDAV upload failed for '%s': %s. Rolling back file node and partial chunks...",
+                                filename,
+                                upload_err,
+                            )
                             try:
-                                if tg_msg_id:
-                                    await self.provider.tg_client.delete_message(tg_msg_id)
-                                await self.provider.cache_mgr.remove_chunk(tg_file_id)
-                            except Exception:
-                                pass
-                        raise
+                                await self.provider.vfs.delete_node(session, file_node.id, permanent=True)
+                            except Exception as rollback_err:
+                                logger.error("Failed to delete node %s during WebDAV rollback: %s", file_node.id, rollback_err)
+
+                            for tg_file_id, tg_msg_id in uploaded_chunks:
+                                try:
+                                    if tg_msg_id:
+                                        await self.provider.tg_client.delete_message(tg_msg_id)
+                                    await self.provider.cache_mgr.remove_chunk(tg_file_id)
+                                except Exception:
+                                    pass
+                            raise
+            finally:
+                self._spool.close()
 
         run_async(_commit_upload())
 

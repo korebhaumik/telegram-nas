@@ -25,11 +25,27 @@ export function getApiBase(): string {
   return "";
 }
 
-export function getEffectiveApiUrl(): string {
-  const custom = getCustomServerUrl();
-  if (custom && custom.trim()) {
-    return custom.trim().replace(/\/+$/, "");
+export function isLocalUrl(urlString?: string): boolean {
+  if (!urlString || !urlString.trim()) return false;
+  try {
+    const formatted = urlString.includes("://") ? urlString : `http://${urlString}`;
+    const url = new URL(formatted);
+    const host = url.hostname.toLowerCase();
+    return (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "0.0.0.0" ||
+      host === "::1" ||
+      host === "[::1]" ||
+      host.endsWith(".local")
+    );
+  } catch {
+    const lower = urlString.toLowerCase();
+    return lower.includes("localhost") || lower.includes("127.0.0.1") || lower.includes("0.0.0.0");
   }
+}
+
+export function getDefaultApiUrl(): string {
   if (process.env.NEXT_PUBLIC_API_URL && process.env.NEXT_PUBLIC_API_URL.trim()) {
     return process.env.NEXT_PUBLIC_API_URL.trim().replace(/\/+$/, "");
   }
@@ -37,6 +53,14 @@ export function getEffectiveApiUrl(): string {
     return window.location.origin;
   }
   return "http://127.0.0.1:8080";
+}
+
+export function getEffectiveApiUrl(): string {
+  const custom = getCustomServerUrl();
+  if (custom && custom.trim()) {
+    return custom.trim().replace(/\/+$/, "");
+  }
+  return getDefaultApiUrl();
 }
 
 export function getFinderMountUrl(stats?: SystemStatsResponse | null): string {

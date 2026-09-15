@@ -255,7 +255,7 @@ export default function SystemPage() {
                 <div className="flex justify-between text-neutral-400">
                   <span>Max Limit:</span>
                   <span className="text-neutral-200 font-mono font-medium">
-                    {stats ? formatBytes(stats.cache.max_cache_bytes) : "10 GB"}
+                    {stats ? formatBytes(stats.cache.max_cache_bytes) : "5 GB"}
                   </span>
                 </div>
                 <div className="flex justify-between text-neutral-400">
