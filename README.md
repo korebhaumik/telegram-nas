@@ -1,176 +1,117 @@
-# 🛡️ Telegram-NAS
+# Telegram-NAS
 
-> **Zero-Knowledge Encrypted Cloud Storage & WebNAS backed by Telegram.**  
-> Turn Telegram into an unlimited, private, end-to-end encrypted personal NAS with a modern Web File Manager and native macOS Finder integration.
+Personal NAS with a Python storage engine, Telegram blob storage, a Next.js dashboard, WebDAV, and a local-folder watcher.
 
----
+**Encryption runs in the engine, not in your browser.** Telegram receives encrypted blobs in encrypted modes, but the engine knows the master password and serves decrypted files. Trust the host and use HTTPS remotely. This is not browser-side end-to-end or zero-knowledge encryption. Telegram's availability, quotas, and retention policies still apply; storage is not guaranteed unlimited. Files sent directly to the bot already pass through Telegram as plaintext attachments before the engine encrypts its storage copy.
 
-## ✨ Features
+## Safety improvements
 
-- 🔒 **Zero-Knowledge Cryptography**: Client-side `AES-256-GCM` encryption with PBKDF2-HMAC-SHA256 key derivation. Telegram only ever receives opaque, high-entropy encrypted binary blobs with randomized identifiers.
-- 🚀 **Bypasses 50MB Bot Limit**: Automatic streaming chunker splits multi-gigabyte files into 30MB encrypted parts and transparently reassembles them on the fly.
-- 🌐 **Modern WebNAS Dashboard**: Fast, responsive web file manager featuring drag-and-drop uploads, breadcrumbs, search, trash bin, and instant preview.
-- 🎬 **HTTP 206 Partial Content Streaming**: Stream MP4/MKV/WebM videos and audio directly in your browser with instant byte-range seeking without downloading the whole file first.
-- 🍎 **Native macOS Finder WebDAV Drive**: Mount your Telegram NAS just like a physical Synology or QNAP drive via macOS Finder (`Cmd + K` → `http://127.0.0.1:8081`). No third-party kernel extensions or macFUSE required.
-- 🔄 **Local Synced Folder (Hybrid Mode)**: Automatically watches a designated local folder on your Mac (e.g. `~/TelegramNAS_Sync`) and syncs new and modified files directly to Telegram.
-- 🤖 **Interactive Telegram Bot**: Send any photo, video, or document to your bot directly on your phone or desktop, and it will be encrypted and deposited straight into your `/Inbox`.
-- 💾 **Disaster Recovery**: Periodic encrypted snapshots of your filesystem index can be pinned to your storage channel. Rebuild your entire NAS on a brand new machine with just your bot token and master password!
+- Shared, staged uploads for REST, WebDAV, bot, and watcher; failed or competing replacements cannot publish partial data or destroy the prior version.
+- Per-file keys, verified chunks, immutable reader snapshots, and renewable read leases during overwrites/deletion.
+- Reference-aware, durable remote cleanup, including copies and retained recovery snapshots.
+- Validated filesystem paths, root/cycle protection, atomic moves, recursive WebDAV COPY, and independent trash batches.
+- Authenticated, versioned recovery headers containing salt and KDF parameters; offline transactional restoration.
+- Dashboard authentication, server-scoped sessions, read-only media tokens, sanitized Markdown, isolated active-content downloads, and stale-request cancellation.
+- Hosted-compatible **19 MiB** chunks: Telegram's hosted **download** limit is 20 MB, despite its larger upload limit.
 
----
+## Install and run
 
-## 📁 Project Architecture
+Requires macOS/Linux, Python 3.10+, and Bun for the dashboard.
 
-The repository is organized into two primary top-level folders:
-- **`nas-engine/`**: The complete Python WebNAS backend, cryptography engine, virtual filesystem, background sync watcher, WebDAV provider, and Telegram driver.
-- **`frontend/`**: The dedicated WebNAS web dashboard built with Next.js 16, React 19, TypeScript, and Tailwind CSS v4.
-
----
-
-## 🚀 Quick Start Guide
-
-### 1. Prerequisites
-- macOS (Apple Silicon or Intel) or Linux
-- Python 3.10+ (Python 3.13 / 3.14 supported)
-- [uv](https://docs.astral.sh/uv/) (recommended) or pip
-- [Bun](https://bun.sh/) (for frontend)
-
-### 2. Setup NAS Engine Backend
-```bash
+```sh
 cd nas-engine
-
-# Sync and install all dependencies:
 uv sync
-
-# Configure credentials:
 cp .env.example .env
+chmod 600 .env
 ```
 
-Alternatively, with standard pip:
-```bash
-cd nas-engine
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-```
+Alternatively create a virtual environment and install `requirements.txt` with pip. Fill in `.env`:
 
-### 3. Configure Credentials
-Edit `nas-engine/.env` with your settings:
-```bash
-# 1. Telegram Bot Token from @BotFather
-TELEGRAM_BOT_TOKEN="1234567890:ABCdefGHIjklMNOpqrSTUvwxyz"
+- Bot token from BotFather. Storage can be a private channel (bot administrator with posting permission), a group allowing the bot to send documents, or your private conversation with the bot. For private user storage, open the bot and press **Start** first; use your numeric user/chat ID. Bots cannot write to your Telegram **Saved Messages**.
+- Original numeric storage channel ID and your Telegram admin user ID. Missing admin ID disables bot access.
+- Unique master, dashboard, and WebDAV passwords of at least 12 characters. Default/example passwords are rejected for new vaults and dashboard/WebDAV access. An existing vault may retain a weak original master password only when its cryptographic keys verify; startup warns instead of requiring a password change that would make existing files unreadable.
+- Leave `NAS_ENCRYPTION_SALT` empty for a **new** vault. Existing vaults must keep their original parameters.
 
-# 2. Your Private Storage Channel ID (e.g. -1001234567890)
-TELEGRAM_CHANNEL_ID="-1001234567890"
-
-# 3. Your Telegram User ID (obtained from @userinfobot)
-TELEGRAM_ADMIN_USER_ID="123456789"
-
-# 4. Master Encryption Password (KEEP THIS SAFE!)
-NAS_MASTER_PASSWORD="choose_a_strong_passphrase"
-```
-
-> **💡 How to get Channel ID:**  
-> 1. Create a private Channel or Supergroup in Telegram.  
-> 2. Add your bot as an **Administrator** with permission to post messages.  
-> 3. Forward a message from that channel to `@userinfobot` or `@JsonDumpBot` to get the channel's ID (e.g. `-100...`).
-
----
-
-## 💻 Running Telegram-NAS
-
-### 1. Start WebNAS Backend (API + WebDAV + Telegram Bot)
-```bash
-cd nas-engine
+```sh
 uv run python main.py
 ```
 
-### 2. Start Dedicated WebNAS Dashboard (Next.js + TypeScript + Tailwind v4 with Bun)
-```bash
+The API binds to `127.0.0.1:8080` by default. One engine process/worker is supported; a vault lock also excludes offline maintenance while the server is running. `TELEGRAM_MOCK_MODE=true` is explicitly local test storage, never a production fallback.
+
+### Dashboard
+
+```sh
 cd frontend
+bun install
 bun run dev
 ```
 
-Once running, access:
-- 🌐 **Dedicated WebNAS App**: [http://localhost:3000](http://localhost:3000)
-- 📡 **WebDAV Finder Mount**: `http://127.0.0.1:8081`
-- 📖 **Interactive API Docs**: [http://localhost:8080/docs](http://localhost:8080/docs)
-- 🚀 *(Optional)* If you build the static export (`cd frontend && bun run build:export`), FastAPI serves the new Next.js dashboard directly on [http://localhost:8080](http://localhost:8080) as a single unified process!
+Open `http://localhost:3000`, select the server connection control, and log in with `WEB_USERNAME` / `WEB_PASSWORD`. Sessions are tab-local and scoped to the server; log in again after expiry, engine restart, or changing credentials.
 
+Development proxies `/api` to `http://127.0.0.1:8080`. For a different backend, configure `NEXT_PUBLIC_API_URL` and allow the exact dashboard origin in `CORS_ORIGINS`. `BACKEND_URL` can separately configure the Next.js API proxy; when using that alone, specify the actual backend URL in the dashboard before copying Finder's URL.
 
----
+For a dashboard served directly by the engine:
 
-## 🍏 Mounting as a Native Drive in macOS Finder
+```sh
+cd frontend
+bun run build:export
+```
 
-1. Open **Finder** on your Mac.
-2. In the top menu bar, click **Go** → **Connect to Server...** (or press `Cmd + K`).
-3. Enter the server address:
-   ```
-   http://127.0.0.1:8081
-   ```
-4. Click **Connect**.
-5. When prompted for credentials, select **Registered User** and enter:
-   - **Name**: `nasuser` (or the value set in `.env`)
-   - **Password**: `naspassword` (or the value set in `.env`)
-6. Your Telegram-NAS will mount on your Desktop and in the Finder sidebar just like an external USB or physical NAS drive! You can drag and drop files directly into it.
+The backend serves `frontend/out`, including PDF workers and static assets. Static exports do not contain a Next.js API proxy. Serve them through the backend or configure a reachable `NEXT_PUBLIC_API_URL` before building.
 
----
+### Finder / WebDAV
 
-## 🔄 Local Folder Watcher (Hybrid Mode)
+Use Finder → Connect to Server (`Cmd+K`) → `http://127.0.0.1:8080/webdav`, with `WEBDAV_USERNAME` / `WEBDAV_PASSWORD`.
 
-To have a folder on your Mac automatically sync to Telegram-NAS:
-1. In `.env`, set:
-   ```bash
-   WATCHER_ENABLED=true
-   SYNC_FOLDER_PATH="~/TelegramNAS_Sync"
-   ```
-2. Any files you drop into `~/TelegramNAS_Sync` will be automatically encrypted and uploaded in the background!
+`WEBDAV_STANDALONE_PORT=true` instead starts a **loopback-only** service on port 8081. Remote clients need an explicit tunnel; the dashboard does not advertise that loopback URL as remotely reachable. Finder metadata/resource-fork files are deliberately ignored rather than uploaded.
 
----
+### Remote access
 
-## 🤖 Using the Telegram Bot Interface
+Keep authentication enabled, set unique credentials, terminate HTTPS at a trusted reverse proxy, and configure exact CORS origins. Remote dashboard login refuses plain HTTP, including LAN `.local` names. Forward WebDAV methods and its `Destination` header correctly. Do not publicly expose an unauthenticated engine through the frontend's proxy. The minimal `/api/system/health` readiness endpoint is public; files, stats, and mutations are protected.
 
-You can interact with your storage directly from the Telegram mobile or desktop app:
-- **Send any file/document/media**: The bot encrypts it and drops it into `/Inbox`.
-- `/status` - View total files, stored data size, and encrypted chunk count.
-- `/ls [path]` - List files in `/` or subdirectories.
-- `/search <query>` - Find files across your NAS.
-- `/help` - Show commands.
+## Existing-vault upgrade: preserve data first
 
----
+1. Stop the engine. Copy the **entire vault**, database, original salt file, crypto settings, and cache to independent storage. Protect the master password and retain the original bot identity/channel.
+2. Configure strong dashboard/WebDAV credentials. Do **not** change the master password, salt, encryption mode, or KDF iterations on an existing vault.
+3. Legacy databases with remote chunks require verification of their original bot/channel, then `CONFIRM_LEGACY_STORAGE_IDENTITY=true` for the one-time binding. Subsequent identity changes are rejected to prevent deleting unrelated channel messages. Remove that flag after upgrading.
+4. Run the offline audit before restarting:
 
-## 🛟 Disaster Recovery (Restore on Any Machine)
-
-### Create a Manifest Backup
-```bash
+```sh
 cd nas-engine
+uv run python main.py audit
+# Explicitly contacts Telegram and decrypts/verifies file contents:
+uv run python main.py audit --remote
+# Replace a recoverable oversized file with safe chunks:
+uv run python main.py rechunk NODE_ID
+```
+
+**Do not clear the old cache.** Legacy chunks above the hosted 20 MB limit may only be recoverable from it. They are pinned against automatic eviction/clearing and can temporarily exceed the cache limit. Rechunk every affected file while cached data still exists, then verify cache-free downloads using a separate temporary cache directory. If neither cache nor remote download is available, software cannot reconstruct missing bytes.
+
+Schema upgrades are additive; restore requires explicit replacement for a populated vault. Audit reports corruption but does not guess how to repair pre-existing invalid trees. Keep your raw backup until real Telegram and Finder checks pass. Close/reload old dashboard tabs after upgrading or restoring. Use only one writable engine for a vault; do not mutate a restored replica while the original engine still owns the same remote blobs.
+
+## Recovery backups
+
+Stop the engine before offline CLI maintenance:
+
+```sh
 uv run python main.py backup
+# Download the encrypted manifest document from your Telegram channel:
+uv run python main.py restore /absolute/path/to/nas_manifest.enc
+# Only after independently saving the target vault:
+uv run python main.py restore /absolute/path/to/nas_manifest.enc --replace
 ```
-This exports and encrypts your filesystem database into `nas_manifest.enc` and posts it to your Telegram channel.
 
-### Restore on a New Machine
-If your Mac disk is lost, install Telegram-NAS on a fresh computer, set `nas-engine/.env` with the same master password, and run:
-```bash
-cd nas-engine
-uv run python main.py restore path/to/nas_manifest.enc
+New manifests are authenticated even when file encryption mode is `none`. Restoration authenticates/validates before replacement, restores original salt/key metadata, and preserves node IDs and parent ordering. Configure the original bot identity, storage channel, encryption mode/KDF, and master password. Clear a conflicting explicit salt; the authenticated header supplies the original one. Older manifests may still require the original salt and explicit legacy identity confirmation. Unsigned legacy plaintext manifests are rejected by default; `--allow-legacy-plaintext` is an explicitly unsafe compatibility opt-in for plaintext vaults, only after independently saving the target vault.
+
+`BACKUP_INTERVAL_HOURS` optionally enables periodic backups. Snapshot references protect their blobs even when files are later deleted. Retain the printed snapshot/file/message IDs. Release an obsolete snapshot deliberately with `python main.py forget-backup SNAPSHOT_ID`; it is then **no longer guaranteed recoverable**. Telegram may refuse physical deletion of messages older than 48 hours; cleanup retries with backoff, while logical deletion remains effective. Backup blobs/metadata remain retained until explicitly released. Manifests above the hosted safe download limit are currently rejected; split-manifest backup support remains follow-up work.
+
+Telegram cannot atomically commit a document together with the local database. An upload acknowledged ambiguously or a crash immediately after remote delivery can leave an unreferenced remote blob. Publication remains atomic and prior content remains intact; physical garbage collection cannot guarantee removal of an unknown message ID.
+
+## Validation
+
+```sh
+cd nas-engine && .venv/bin/python -m pytest -q
+cd ../frontend && bun run test && bun run typecheck && bun run lint && bun run build:export
 ```
-All folders, file metadata, and chunk mappings will be completely restored from scratch!
 
----
-
-## 🧪 Running Automated Tests
-
-Run the full automated test suite (15 unit & integration tests):
-```bash
-cd nas-engine
-uv run pytest
-```
-Or from the project root:
-```bash
-uv run --directory nas-engine pytest
-```
-Tests verify:
-- AES-256-GCM authenticated encryption & tamper rejection
-- Streaming chunker & reassembly
-- Virtual File System hierarchy and soft-delete/restore
-- REST API upload, download, and HTTP 206 range streaming
+Tests use temporary vaults/caches, explicit mock Telegram, and no real `.env`. See [the remediation/acceptance checklist](docs/SAFETY_FIXES.md). Automated checks are not a certification of live Telegram behavior or macOS Finder interoperability.

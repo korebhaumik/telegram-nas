@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from pathlib import Path
+from uuid import uuid4
 from typing import Optional, Tuple
 import httpx
 from config import settings
@@ -42,20 +43,15 @@ class TelegramStorageClient:
         self,
         token: Optional[str] = None,
         channel_id: Optional[str] = None,
-        base_url: str = "https://api.telegram.org",
+        base_url: Optional[str] = None,
         mock_mode: bool = False,
     ):
         self.token = token or settings.TELEGRAM_BOT_TOKEN
         self.channel_id = channel_id or settings.TELEGRAM_CHANNEL_ID
-        self.base_url = base_url.rstrip("/")
-        # Detect mock mode if token is dummy
-        self.mock_mode = (
-            mock_mode
-            or not self.token
-            or "placeholder" in self.token
-            or "your_telegram" in self.token
-            or self.token.startswith("mock_")
-        )
+        self.base_url = (base_url or settings.TELEGRAM_API_BASE_URL).rstrip("/")
+        self.mock_mode = mock_mode or settings.TELEGRAM_MOCK_MODE
+        if not self.mock_mode and (not self.token or self.token == "placeholder_token" or "your_telegram" in self.token):
+            logger.warning("Telegram is not configured; mock storage is NOT enabled implicitly")
 
         self._client: Optional[httpx.AsyncClient] = None
         self._loop = None
@@ -71,6 +67,10 @@ class TelegramStorageClient:
             or self._client.is_closed
             or self._loop != current_loop
         ):
+            if self._client and not self._client.is_closed:
+                if self._loop != current_loop:
+                    raise RuntimeError("Telegram client used from multiple event loops")
+                await self._client.aclose()
             self._loop = current_loop
             self._client = httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=30.0))
         return self._client
@@ -81,7 +81,8 @@ class TelegramStorageClient:
 
     async def verify_credentials(self) -> dict:
         """
-        Validates the Telegram Bot credentials with getMe.
+        Validates bot identity and storage chat access.
+        Private bot/user chats do not have administrator permissions.
         Returns bot info dict or raises TelegramAPIError.
         """
         if self.mock_mode:
@@ -91,6 +92,33 @@ class TelegramStorageClient:
         try:
             res = await self._execute_request("GET", "getMe")
             bot_user = res.get("result", {})
+            chat_response = await self._execute_request("POST", "getChat", json={"chat_id": self.channel_id})
+            chat = chat_response.get("result", {})
+            chat_type = chat.get("type")
+            if chat_type == "private":
+                # getChatMember's administrator rules do not apply to DMs.
+                # The user must start/unblock the bot; sendDocument still reports
+                # delivery errors if the bot subsequently loses access.
+                logger.info("Storage destination is a private bot/user chat")
+            elif chat_type in ("channel", "group", "supergroup"):
+                membership = await self._execute_request("POST", "getChatMember", json={"chat_id": self.channel_id, "user_id": bot_user["id"]})
+                member = membership.get("result", {})
+                status = member.get("status")
+                if chat_type == "channel":
+                    if status not in ("administrator", "creator") or member.get("can_post_messages") is False:
+                        raise TelegramPermissionError("getChatMember", 403, "Storage channel requires a bot administrator with posting permission")
+                elif status in ("administrator", "creator"):
+                    pass
+                elif status == "member":
+                    permissions = chat.get("permissions", {})
+                    if permissions.get("can_send_documents", permissions.get("can_send_media_messages")) is False:
+                        raise TelegramPermissionError("getChat", 403, "Storage group does not permit the bot to send documents")
+                elif status == "restricted" and member.get("is_member") and member.get("can_send_documents"):
+                    pass
+                else:
+                    raise TelegramPermissionError("getChatMember", 403, "Bot is not an active group member permitted to send documents")
+            else:
+                raise TelegramPermissionError("getChat", 403, "Unsupported or missing storage chat type")
             logger.info(
                 "✅ Telegram Bot authenticated successfully as @%s (ID: %s, Name: '%s')",
                 bot_user.get("username"),
@@ -127,6 +155,9 @@ class TelegramStorageClient:
                     await asyncio.sleep(retry_after)
                     continue
 
+                if status_code >= 500 and endpoint != "sendDocument" and attempt < max_retries - 1:
+                    await asyncio.sleep(2 ** attempt)
+                    continue
                 if not data.get("ok"):
                     desc_lower = error_desc.lower()
                     if status_code == 401 or error_code == 401 or "unauthorized" in desc_lower:
@@ -155,6 +186,8 @@ class TelegramStorageClient:
             except (TelegramAPIError, RuntimeError):
                 raise
             except httpx.RequestError as e:
+                if endpoint == "sendDocument" and not isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)):
+                    raise TelegramAPIError(endpoint, None, "Upload delivery uncertain after a network interruption; original file was not replaced") from e
                 if attempt == max_retries - 1:
                     logger.error("Failed to communicate with Telegram API after %d attempts: %s", max_retries, e)
                     raise TelegramAPIError(endpoint, None, f"Network error: {e}")
@@ -169,11 +202,11 @@ class TelegramStorageClient:
         caption: Optional[str] = None,
     ) -> Tuple[str, int]:
         """
-        Uploads an encrypted chunk as a document to the private Telegram channel.
+        Uploads an encrypted chunk as a document to the configured Telegram chat.
         Returns (tg_file_id, tg_message_id).
         """
         if self.mock_mode:
-            mock_id = f"mock_{abs(hash(chunk_name + str(len(chunk_data))))}"
+            mock_id = f"mock_{uuid4().hex}"
             dest = self._mock_storage_dir / f"{mock_id}.bin"
             dest.write_bytes(chunk_data)
             return mock_id, 1001
@@ -196,7 +229,7 @@ class TelegramStorageClient:
         """
         Downloads a chunk from Telegram by file_id.
         """
-        if self.mock_mode or file_id.startswith("mock_"):
+        if self.mock_mode:
             dest = self._mock_storage_dir / f"{file_id}.bin"
             if not dest.exists():
                 raise FileNotFoundError(f"Mock chunk {file_id} not found on disk")
@@ -209,12 +242,28 @@ class TelegramStorageClient:
         # Step 2: Download raw binary
         download_url = f"{self.base_url}/file/bot{self.token}/{file_path}"
         client = await self.get_client()
-        resp = await client.get(download_url)
-        resp.raise_for_status()
-        return resp.content
+        for attempt in range(5):
+            try:
+                resp = await client.get(download_url)
+                resp.raise_for_status()
+                return resp.content
+            except (httpx.RequestError, httpx.HTTPStatusError) as exc:
+                if attempt == 4:
+                    raise TelegramAPIError("download", None, "Chunk download failed") from exc
+                await asyncio.sleep(2 ** attempt)
+
+    async def delete_blob(self, file_id: str, message_id: Optional[int]) -> bool:
+        if self.mock_mode:
+            (self._mock_storage_dir / f"{file_id}.bin").unlink(missing_ok=True)
+            return True
+        return await self.delete_message(message_id) if message_id else False
+
+    async def pin_message(self, message_id: int):
+        if not self.mock_mode:
+            await self._execute_request("POST", "pinChatMessage", json={"chat_id": self.channel_id, "message_id": message_id, "disable_notification": True})
 
     async def delete_message(self, message_id: int) -> bool:
-        """Deletes a chunk message from the private channel."""
+        """Deletes a chunk message from the configured storage chat."""
         if self.mock_mode:
             return True
 

@@ -3,9 +3,11 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
-data/cache/
-data/telegram_nas.db
-data/encryption_salt.hex
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
 .env
 .env.*
 tests/

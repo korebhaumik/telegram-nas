@@ -8,42 +8,6 @@ from database.session import get_db, init_db
 from main import app
 
 
-@pytest_asyncio.fixture
-async def test_client():
-    # Initialize in-memory DB or test DB
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
-    session_maker = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
-
-    async def override_get_db():
-        async with session_maker() as session:
-            try:
-                yield session
-                await session.commit()
-            except Exception:
-                await session.rollback()
-                raise
-
-    app.dependency_overrides[get_db] = override_get_db
-
-    # Ensure root node
-    async with session_maker() as s:
-        from core.crypto import CryptoEngine
-        from core.vfs import VirtualFileSystem
-        vfs = VirtualFileSystem(CryptoEngine("test_pass"))
-        await vfs.create_directory(s, "/")
-        await vfs.create_directory(s, "/Inbox")
-
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        yield client
-
-    app.dependency_overrides.clear()
-    await engine.dispose()
-
-
 @pytest.mark.asyncio
 async def test_get_root_and_files(test_client):
     resp = await test_client.get("/api/files?path=/")
@@ -204,7 +168,7 @@ async def test_upload_failure_rollback_on_auth_error(test_client, monkeypatch):
     }
     resp = await test_client.post("/api/files/upload", files=files, data={"parent_path": "/"})
     assert resp.status_code == 502
-    assert "Telegram authentication" in resp.json()["detail"]
+    assert "Telegram storage error" in resp.json()["detail"]
 
     # Verify no orphaned node exists in the DB or list_dir
     list_resp = await test_client.get("/api/files?path=/")
@@ -229,7 +193,7 @@ async def test_upload_failure_rollback_on_permission_error(test_client, monkeypa
     }
     resp = await test_client.post("/api/files/upload", files=files, data={"parent_path": "/"})
     assert resp.status_code == 502
-    assert "Telegram channel error" in resp.json()["detail"]
+    assert "Telegram storage error" in resp.json()["detail"]
 
     # Verify no orphaned node exists
     list_resp = await test_client.get("/api/files?path=/")

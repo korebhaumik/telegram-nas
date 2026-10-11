@@ -116,9 +116,9 @@ def test_configurable_chunk_size_and_cache_default():
     custom_settings = Settings(CHUNK_SIZE_MB=15)
     assert custom_settings.chunk_size_bytes == 15 * 1024 * 1024
 
-    # Clamping: max 49MB (safe for Telegram 50MB limit)
+    # Hosted getFile download limit, not merely the upload limit.
     over_limit = Settings(CHUNK_SIZE_MB=80)
-    assert over_limit.chunk_size_bytes == 49 * 1024 * 1024
+    assert over_limit.chunk_size_bytes == 19 * 1024 * 1024
 
     # Clamping: min 1MB
     under_limit = Settings(CHUNK_SIZE_MB=0)

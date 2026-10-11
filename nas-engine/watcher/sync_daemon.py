@@ -1,133 +1,141 @@
-import asyncio
-import io
-import logging
-from pathlib import Path
-from typing import Optional
-from watchfiles import awatch, Change
+"""One-way local sync with a durable journal and periodic reconciliation.
 
+Remote edits are conflicts, not silently overwritten. File snapshots must be
+stable before publication; deletions are reconciled after downtime too.
+"""
+import asyncio
+import hashlib
+import logging
+import mimetypes
+import tempfile
+from pathlib import Path
+from sqlalchemy import select
 from config import settings
 from database.session import async_session_factory
-from core.crypto import CryptoEngine
-from core.chunker import FileChunker
-from core.vfs import VirtualFileSystem, normalize_path
+from database.models import SyncEntry
+from core.crypto import get_crypto_engine
+from core.vfs import VirtualFileSystem, normalize_path, VFSError
+from core.cache import ChunkCacheManager
+from core.uploads import UploadService, AsyncReader
 from telegram_driver.client import TelegramStorageClient
 
 logger = logging.getLogger(__name__)
 
 
 class LocalSyncDaemon:
-    """
-    Watches a local macOS directory and synchronizes changes to the Telegram-NAS.
-    """
-
-    def __init__(self, watch_dir: Optional[Path] = None):
-        self.watch_dir = watch_dir or settings.resolved_sync_folder
-        self.crypto = CryptoEngine(settings.NAS_MASTER_PASSWORD, salt=settings.NAS_ENCRYPTION_SALT or None)
+    def __init__(self, watch_dir=None):
+        self.watch_dir = Path(watch_dir or settings.resolved_sync_folder).resolve()
+        self.crypto = get_crypto_engine()
         self.vfs = VirtualFileSystem(self.crypto)
-        self.chunker = FileChunker(self.crypto, chunk_size_bytes=settings.chunk_size_bytes)
         self.tg_client = TelegramStorageClient()
+        self.service = UploadService(self.crypto, self.tg_client, ChunkCacheManager(), async_session_factory)
         self._running = False
+
+    def visible(self, path):
+        return not path.is_symlink() and not any(part.startswith(".") for part in path.relative_to(self.watch_dir).parts)
 
     async def start(self):
         self._running = True
-        logger.info("Starting Local Folder Watcher on %s", self.watch_dir)
-
-        # Initial scan to sync any files already in folder
-        await self.initial_sync()
-
-        # Watch for changes
         try:
-            async for changes in awatch(self.watch_dir):
-                if not self._running:
-                    break
-                for change_type, path_str in changes:
-                    await self.handle_change(change_type, Path(path_str))
-        except asyncio.CancelledError:
-            logger.info("Local folder watcher stopped")
-        except Exception as e:
-            logger.error("Error in folder watcher: %s", e, exc_info=True)
+            while self._running:
+                try:
+                    await self.initial_sync()
+                except Exception as exc:
+                    logger.warning("Sync reconciliation failed; retrying: %s", exc)
+                await asyncio.sleep(5)
+        finally:
+            self._running = False
+            await self.tg_client.close()
 
     def stop(self):
         self._running = False
 
     async def initial_sync(self):
-        """Scans the local watch folder and uploads any files not yet in Telegram-NAS."""
-        for file_path in self.watch_dir.rglob("*"):
-            if file_path.is_file() and not file_path.name.startswith("."):
-                await self.sync_file(file_path)
+        paths = await asyncio.to_thread(lambda: [p for p in self.watch_dir.rglob("*") if self.visible(p)])
+        present = set()
+        for path in paths:
+            virtual = normalize_path("/" + path.relative_to(self.watch_dir).as_posix())
+            present.add(virtual)
+            try:
+                if path.is_dir():
+                    async with async_session_factory() as session:
+                        node = await self.vfs.create_directory(session, virtual)
+                        tracked = await session.get(SyncEntry, virtual)
+                        if not tracked:
+                            session.add(SyncEntry(path=virtual, sha256_hash="<directory>", node_id=node.id, revision=node.revision))
+                            await session.commit()
+                elif path.is_file():
+                    await self.sync_file(path)
+            except Exception as exc:
+                logger.warning("Local sync conflict/failure for %s: %s", virtual, exc)
+        async with async_session_factory() as session:
+            tracked = list((await session.scalars(select(SyncEntry))).all())
+        for entry in tracked:
+            if entry.path not in present:
+                await self.delete_remote_file(self.watch_dir / entry.path.lstrip("/"))
 
-    async def handle_change(self, change_type: Change, file_path: Path):
-        # Ignore hidden/system files (e.g. .DS_Store)
-        if file_path.name.startswith(".") or "/." in str(file_path):
-            return
+    async def handle_change(self, change_type, path):
+        # Retained for callers; reconciliation also covers missed/offline events.
+        await self.initial_sync()
 
-        if change_type in (Change.added, Change.modified):
-            if file_path.is_file():
-                await self.sync_file(file_path)
-        elif change_type == Change.deleted:
-            await self.delete_remote_file(file_path)
-
-    async def sync_file(self, file_path: Path):
+    async def sync_file(self, path):
+        virtual = normalize_path("/" + path.relative_to(self.watch_dir).as_posix())
+        spool = tempfile.SpooledTemporaryFile(max_size=10*1024*1024, mode="w+b")
+        def snapshot():
+            before = path.stat()
+            digest = hashlib.sha256()
+            with path.open("rb") as source:
+                while data := source.read(1024*1024):
+                    digest.update(data)
+                    spool.write(data)
+            after = path.stat()
+            if (before.st_ino, before.st_size, before.st_mtime_ns) != (after.st_ino, after.st_size, after.st_mtime_ns):
+                raise VFSError("File changed while being read; retrying next scan")
+            spool.seek(0)
+            return digest.hexdigest()
         try:
-            rel_path = file_path.relative_to(self.watch_dir)
-            vfs_parent = "/" + str(rel_path.parent) if str(rel_path.parent) != "." else "/"
-            vfs_parent = normalize_path(vfs_parent)
-            vfs_path = normalize_path(f"{vfs_parent}/{file_path.name}")
-
-            stat = file_path.stat()
-            file_size = stat.st_size
-
+            digest = await asyncio.to_thread(snapshot)
             async with async_session_factory() as session:
-                existing = await self.vfs.get_node_by_path(session, vfs_path)
-                if existing and existing.size == file_size:
-                    # Already up to date
+                tracked = await session.get(SyncEntry, virtual)
+                remote = await self.vfs.get_node_by_path(session, virtual)
+                expected = (remote.id, remote.revision) if remote else (None, None)
+                if remote and remote.sha256_hash == digest and not remote.is_trash:
+                    if not tracked:
+                        session.add(SyncEntry(path=virtual, sha256_hash=digest, node_id=remote.id, revision=remote.revision))
+                    else:
+                        tracked.sha256_hash, tracked.node_id, tracked.revision = digest, remote.id, remote.revision
+                    await session.commit()
                     return
-
-                logger.info("Syncing local file: %s (%d bytes) -> %s", file_path.name, file_size, vfs_path)
-
-                file_key = CryptoEngine.generate_file_key()
-                file_node = await self.vfs.create_file_node(
-                    session=session,
-                    parent_path=vfs_parent,
-                    filename=file_path.name,
-                    size=file_size,
-                    file_key=file_key,
-                )
-
-                with open(file_path, "rb") as f:
-                    for chunk in self.chunker.chunk_stream(f, file_key=file_key):
-                        chunk_name = f"{file_node.id}_{chunk.chunk_index}.bin"
-                        tg_file_id, tg_msg_id = await self.tg_client.upload_chunk(
-                            chunk_data=chunk.encrypted_data,
-                            chunk_name=chunk_name,
-                            caption=f"Sync chunk {chunk.chunk_index} for {file_path.name}"
-                        )
-                        await self.vfs.add_chunk_record(
-                            session=session,
-                            node_id=file_node.id,
-                            chunk_index=chunk.chunk_index,
-                            tg_file_id=tg_file_id,
-                            tg_message_id=tg_msg_id,
-                            plaintext_size=chunk.plaintext_size,
-                            encrypted_size=chunk.encrypted_size,
-                            iv=chunk.iv,
-                            tag=chunk.tag,
-                            sha256_hash=chunk.sha256_hash,
-                        )
-
-                logger.info("Synced: %s", vfs_path)
-
-        except Exception as e:
-            logger.error("Failed to sync file %s: %s", file_path, e)
-
-    async def delete_remote_file(self, file_path: Path):
-        try:
-            rel_path = file_path.relative_to(self.watch_dir)
-            vfs_path = normalize_path("/" + str(rel_path))
+                if tracked and remote is None:
+                    raise VFSError("Remote file was removed or moved; refusing to recreate it automatically")
+                if remote and (not tracked or (tracked.node_id, tracked.revision) != expected):
+                    raise VFSError("Remote file changed; refusing to overwrite it")
+            parent, name = virtual.rsplit("/", 1)
+            node = await self.service.upload(AsyncReader(spool), parent or "/", name,
+                      mimetypes.guess_type(name)[0] or "application/octet-stream", expected=expected)
             async with async_session_factory() as session:
-                node = await self.vfs.get_node_by_path(session, vfs_path)
+                tracked = await session.get(SyncEntry, virtual)
+                if not tracked:
+                    tracked = SyncEntry(path=virtual)
+                    session.add(tracked)
+                tracked.sha256_hash, tracked.node_id, tracked.revision = digest, node.id, node.revision
+                await session.commit()
+        finally:
+            spool.close()
+
+    async def delete_remote_file(self, path):
+        virtual = normalize_path("/" + path.relative_to(self.watch_dir).as_posix())
+        try:
+            async with async_session_factory() as session:
+                entry = await session.get(SyncEntry, virtual)
+                if not entry:
+                    return
+                node = await self.vfs.get_node_by_path(session, virtual)
+                if node and (node.id, node.revision) != (entry.node_id, entry.revision):
+                    raise VFSError("Remote file changed; refusing to delete it")
                 if node:
-                    logger.info("Moving deleted local file to trash in VFS: %s", vfs_path)
-                    await self.vfs.delete_node(session, node.id, permanent=False)
-        except Exception as e:
-            logger.error("Failed to delete remote file for %s: %s", file_path, e)
+                    await self.vfs.delete_node(session, node.id)
+                await session.delete(entry)
+                await session.commit()
+        except VFSError as exc:
+            logger.warning("Local deletion conflict: %s", exc)

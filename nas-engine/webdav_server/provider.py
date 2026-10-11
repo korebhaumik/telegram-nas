@@ -1,626 +1,411 @@
-import io
-import tempfile
+"""WebDAV adapter; all async IO is submitted to one service event loop."""
 import asyncio
+import io
+import logging
+import tempfile
+import threading
 import time
 from datetime import datetime, timezone
-import logging
-from typing import Optional, List
+from sqlalchemy import select, update, delete
 from wsgidav.dav_provider import DAVProvider, DAVCollection, DAVNonCollection
-from wsgidav.dav_error import DAVError, HTTP_NOT_FOUND, HTTP_FORBIDDEN
+from wsgidav.dav_error import DAVError
 from wsgidav.wsgidav_app import WsgiDAVApp
 from cheroot import wsgi
-
 from config import settings
 from database.session import async_session_factory
-from core.crypto import CryptoEngine, get_crypto_engine
-from core.chunker import FileChunker
-from core.vfs import VirtualFileSystem, normalize_path
+from database.identity import allocate_node_id
+from database.models import FileNode, FileChunk
+from core.crypto import get_crypto_engine
 from core.cache import ChunkCacheManager
+from core.vfs import VirtualFileSystem, normalize_path, VFSError, public_path
+from core.uploads import UploadService, AsyncReader
 from telegram_driver.client import TelegramStorageClient
 
 logger = logging.getLogger(__name__)
+_service_loop = None
+_loop_lock = threading.Lock()
+_providers = []
+
+
+def set_async_loop(loop):
+    global _service_loop
+    _service_loop = loop
 
 
 def run_async(coro):
-    """Utility to run an async coroutine synchronously inside WSGI threads."""
+    global _service_loop
+    with _loop_lock:
+        if _service_loop is None or _service_loop.is_closed():
+            _service_loop = asyncio.new_event_loop()
+            threading.Thread(target=_service_loop.run_forever, daemon=True, name="WebDAVAsyncLoop").start()
     try:
-        loop = asyncio.get_event_loop()
-        if loop.is_running():
-            import nest_asyncio
-            nest_asyncio.apply()
-            return loop.run_until_complete(coro)
-        return loop.run_until_complete(coro)
-    except RuntimeError:
-        new_loop = asyncio.new_event_loop()
-        try:
-            asyncio.set_event_loop(new_loop)
-            return new_loop.run_until_complete(coro)
-        finally:
-            new_loop.close()
+        if asyncio.get_running_loop() is _service_loop:
+            coro.close()
+            raise RuntimeError("Synchronous WebDAV must run in a worker thread")
+    except RuntimeError as exc:
+        if str(exc) != "no running event loop":
+            raise
+    try:
+        return asyncio.run_coroutine_threadsafe(coro, _service_loop).result()
+    except VFSError as exc:
+        raise DAVError(exc.status_code, str(exc)) from exc
 
 
-OS_METADATA_FILES = {
-    ".DS_Store",
-    ".localized",
-    "Thumbs.db",
-    "desktop.ini",
-    ".Spotlight-V100",
-    ".Trashes",
-    ".fseventsd",
-}
+OS_METADATA_FILES = {".DS_Store", ".localized", "Thumbs.db", "desktop.ini", ".Spotlight-V100", ".Trashes", ".fseventsd"}
 
 
-def is_os_metadata_file(name: str) -> bool:
-    """Checks if a filename is an OS metadata sidecar (like macOS ._* or .DS_Store)."""
+def is_os_metadata_file(name):
     return name.startswith("._") or name in OS_METADATA_FILES
 
 
-class VirtualMetadataDAVFile(DAVNonCollection):
-    """
-    Virtual in-memory dummy file for OS metadata (.DS_Store, ._*).
-    Satisfies Finder requests instantly without writing to DB or Telegram.
-    """
-    def __init__(self, path: str, environ: dict, provider: "TelegramDAVProvider", content: bytes = b""):
-        super().__init__(path, environ)
-        self.provider = provider
-        self._content = content
-        self._mtime = time.time()
+class ChunkReader(io.RawIOBase):
+    """Seekable bounded-memory reader used by WsgiDAV's range support."""
+    def __init__(self, node, service, lease_id):
+        self.service = service
+        self.lease_id = lease_id
+        self.size = node.size
+        self.chunks = run_async(service.verify_file(node))
+        self.key = service.crypto.unwrap_file_key(node.encrypted_cek, node.cek_iv) if node.encrypted_cek is not None else None
+        self.position = 0
+        self.cached_index, self.cached_data = None, None
+        self.offsets = []
+        offset = 0
+        for chunk in self.chunks:
+            self.offsets.append(offset)
+            offset += chunk.plaintext_size
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.position
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        if self.closed or whence not in (io.SEEK_SET, io.SEEK_CUR, io.SEEK_END):
+            raise ValueError("Closed reader or invalid seek mode")
+        target = offset if whence == io.SEEK_SET else self.position + offset if whence == io.SEEK_CUR else self.size + offset
+        if target < 0:
+            raise ValueError("Negative seek")
+        self.position = target
+        return target
+
+    def read(self, size=-1):
+        if self.closed:
+            raise ValueError("Reader closed")
+        end = self.size if size < 0 else min(self.size, self.position + size)
+        output = bytearray()
+        for index, chunk in enumerate(self.chunks):
+            offset = self.offsets[index]
+            if offset + chunk.plaintext_size <= self.position or offset >= end:
+                continue
+            if self.cached_index != index:
+                self.cached_data = run_async(self.service.read_chunk(chunk, self.key))
+                self.cached_index = index
+            lo, hi = self.position - offset, min(end-offset, chunk.plaintext_size)
+            output.extend(self.cached_data[lo:hi])
+            self.position = offset + hi
+        return bytes(output)
+
+    def readinto(self, buffer):
+        data = self.read(len(buffer))
+        buffer[:len(data)] = data
+        return len(data)
+
+    def close(self):
+        if not self.closed:
+            run_async(self.service.close_read(self.lease_id))
+        self.cached_data = None
+        super().close()
+
+
+class WebDAVUploadBuffer:
+    def __init__(self, path, provider, content_type=None, expected=None):
+        self.path, self.provider = path, provider
+        self.expected = expected
+        self.node = None
+        self.content_type = content_type or "application/octet-stream"
+        self.spool = tempfile.SpooledTemporaryFile(max_size=10*1024*1024, mode="w+b")
+        self.closed = False
+        self.node_id = None
+
+    def write(self, data):
+        return self.spool.write(data)
+
+    def flush(self):
+        return self.spool.flush()
+
+    def abort(self):
+        self.closed = True
+        self.spool.close()
+
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        self.spool.seek(0)
+        parent, name = public_path(self.path).rsplit("/", 1)
+        try:
+            if not is_os_metadata_file(name):
+                node = run_async(self.provider.service().upload(AsyncReader(self.spool), parent or "/", name, self.content_type, expected=self.expected))
+                self.node_id, self.node = node.id, node
+        finally:
+            self.spool.close()
+
+
+class ResourceMetadata:
+    def node(self):
+        if getattr(self, "snapshot", None) is not None:
+            return self.snapshot
+        async def lookup():
+            async with async_session_factory() as session:
+                return await self.provider.vfs.get_node_by_id(session, self.node_id) if self.node_id is not None else None
+        return run_async(lookup())
 
     def get_display_name(self):
-        parts = [p for p in self.path.split("/") if p]
-        return parts[-1] if parts else ""
+        return self.path.rstrip("/").rsplit("/", 1)[-1] or "/"
+
+    def get_last_modified(self):
+        node = self.node()
+        return node.updated_at.replace(tzinfo=timezone.utc).timestamp() if node else time.time()
+
+    def get_creation_date(self):
+        node = self.node()
+        return node.created_at.replace(tzinfo=timezone.utc).timestamp() if node else time.time()
+
+    def set_last_modified(self, dest_path, time_stamp, *, dry_run):
+        if not dry_run:
+            async def save():
+                async with async_session_factory() as session:
+                    node = await self.provider.vfs.get_node_by_id(session, self.node_id)
+                    if node:
+                        node.updated_at = datetime.fromtimestamp(time_stamp, tz=timezone.utc)
+                        await session.commit()
+            run_async(save())
+        return True
+
+    def delete(self):
+        async def remove():
+            async with async_session_factory() as session:
+                await self.provider.vfs.delete_node(session, self.node_id, permanent=True)
+        run_async(remove())
+
+    def handle_move(self, dest_path):
+        async def move():
+            parent_path, name = public_path(dest_path).rsplit("/", 1)
+            async with async_session_factory() as session:
+                parent = await self.provider.vfs.get_node_by_path(session, parent_path or "/")
+                await self.provider.vfs.require_directory(session, parent)
+                await self.provider.vfs.relocate(session, self.node_id, parent.id, name, overwrite=True)
+            return True
+        return run_async(move())
+
+    def handle_copy(self, dest_path, *, depth_infinity):
+        async def copy():
+            dest_path_clean = public_path(dest_path)
+            parent_path, name = dest_path_clean.rsplit("/", 1)
+            async with async_session_factory() as session:
+                # Serialize against namespace deletion and concurrent publication.
+                await session.execute(update(FileNode).where(FileNode.id == self.node_id).values(revision=FileNode.revision))
+                source = await self.provider.vfs.get_node_by_id(session, self.node_id)
+                if not source or source.is_trash:
+                    raise VFSError("Source not found", 404)
+                parent = await self.provider.vfs.get_node_by_path(session, parent_path or "/")
+                await self.provider.vfs.require_directory(session, parent)
+                nodes = await self.provider.vfs.subtree(session, source)
+                if parent.id in {n.id for n in nodes} or dest_path_clean == source.path:
+                    raise VFSError("Cannot copy an item onto itself or its descendants", 403)
+                dest = await self.provider.vfs.get_node_by_path(session, dest_path_clean)
+                if dest:
+                    dest_nodes = await self.provider.vfs.subtree(session, dest)
+                    if source.id in {n.id for n in dest_nodes}:
+                        raise VFSError("Cannot overwrite an ancestor", 403)
+                    await self.provider.vfs.queue_cleanup(session, [c for n in dest_nodes for c in n.chunks])
+                    for n in reversed(dest_nodes):
+                        await session.execute(delete(FileChunk).where(FileChunk.node_id == n.id))
+                        await session.execute(delete(FileNode).where(FileNode.id == n.id))
+                mapping = {}
+                for n in nodes:
+                    if n.is_trash or (n.id != source.id and not depth_infinity):
+                        continue
+                    clone = FileNode(id=await allocate_node_id(session), parent_id=parent.id if n.id == source.id else mapping[n.parent_id],
+                        name=name if n.id == source.id else n.name,
+                        path=public_path(dest_path_clean + n.path[len(source.path):]), is_directory=n.is_directory,
+                        size=n.size, mime_type=n.mime_type, sha256_hash=n.sha256_hash,
+                        encrypted_cek=n.encrypted_cek, cek_iv=n.cek_iv, chunks_count=len(n.chunks))
+                    session.add(clone)
+                    await session.flush()
+                    mapping[n.id] = clone.id
+                    for c in n.chunks:
+                        session.add(FileChunk(node_id=clone.id, chunk_index=c.chunk_index, tg_file_id=c.tg_file_id,
+                            tg_message_id=c.tg_message_id, plaintext_size=c.plaintext_size, encrypted_size=c.encrypted_size,
+                            iv=c.iv, tag=c.tag, sha256_hash=c.sha256_hash))
+                await session.commit()
+            return True
+        return run_async(copy())
+
+    def copy_move_single(self, dest_path, *, is_move):
+        return self.handle_move(dest_path) if is_move else self.handle_copy(dest_path, depth_infinity=False)
+
+
+class TelegramDAVFile(ResourceMetadata, DAVNonCollection):
+    def __init__(self, path, environ, node_id, provider, snapshot=None):
+        super().__init__(path, environ)
+        self.node_id, self.provider = node_id, provider
+        self.snapshot = snapshot
+        self.buffer = None
 
     def get_content_length(self):
-        return len(self._content)
+        node = self.node()
+        return node.size if node else 0
 
     def get_content_type(self):
-        return "application/octet-stream"
+        node = self.node()
+        return node.mime_type if node else "application/octet-stream"
 
     def support_etag(self):
         return True
 
     def get_etag(self):
-        return f"meta-{len(self._content)}-{int(self._mtime)}"
+        node = self.node()
+        return f"{self.node_id}-{node.revision}-{node.sha256_hash or node.size}" if node else "pending"
 
     def support_ranges(self):
-        return False
-
-    def get_last_modified(self):
-        return self._mtime
-
-    def get_creation_date(self):
-        return self._mtime
-
-    def set_last_modified(self, dest_path, time_stamp, *, dry_run):
-        if not dry_run:
-            self._mtime = time_stamp
         return True
 
     def get_content(self):
-        return io.BytesIO(self._content)
+        node = self.node()
+        if not node or node.is_trash:
+            raise DAVError(404)
+        service = self.provider.service()
+        node, lease_id = run_async(service.open_read(self.node_id, expected_revision=node.revision))
+        try:
+            return ChunkReader(node, service, lease_id)
+        except BaseException:
+            run_async(service.close_read(lease_id))
+            raise
 
-    def begin_write(self, content_type=None):
-        return WebDAVUploadBuffer(self.path, self.provider)
+    def begin_write(self, *, content_type=None):
+        node = self.node()
+        expected = (node.id, node.revision) if node else (None, None)
+        self.buffer = WebDAVUploadBuffer(self.path, self.provider, content_type, expected)
+        return self.buffer
+
+    def end_write(self, *, with_errors):
+        if self.buffer:
+            if with_errors:
+                self.buffer.abort()
+            else:
+                self.node_id, self.snapshot = self.buffer.node_id, self.buffer.node
+
+
+class VirtualMetadataDAVFile(TelegramDAVFile):
+    def __init__(self, path, environ, provider):
+        super().__init__(path, environ, None, provider)
+
+    def get_content(self):
+        return io.BytesIO(b"")
 
     def delete(self):
         pass
 
+    def handle_copy(self, dest_path, *, depth_infinity):
+        return True
 
-class TelegramDAVFile(DAVNonCollection):
-    def __init__(self, path: str, environ: dict, node_id: int, provider: "TelegramDAVProvider"):
+    def handle_move(self, dest_path):
+        return True
+
+
+class TelegramDAVCollection(ResourceMetadata, DAVCollection):
+    def __init__(self, path, environ, node_id, provider):
         super().__init__(path, environ)
-        self.node_id = node_id
-        self.provider = provider
+        self.node_id, self.provider = node_id, provider
 
-    def get_display_name(self):
-        parts = [p for p in self.path.split("/") if p]
-        return parts[-1] if parts else ""
-
-    def get_content_length(self):
-        async def _get_len():
+    def get_member_names(self):
+        async def members():
             async with async_session_factory() as session:
-                node = await self.provider.vfs.get_node_by_id(session, self.node_id)
-                return node.size if node else 0
-        return run_async(_get_len())
+                nodes = await self.provider.vfs.list_directory(session, parent_id=self.node_id)
+                return [n.name for n in nodes if not is_os_metadata_file(n.name)]
+        return run_async(members())
 
-    def get_content_type(self):
-        async def _get_type():
+    def get_member(self, name):
+        return self.provider.get_resource_inst(normalize_path(f"{self.path}/{name}"), self.environ)
+
+    def create_collection(self, name):
+        async def mkdir():
             async with async_session_factory() as session:
-                node = await self.provider.vfs.get_node_by_id(session, self.node_id)
-                return node.mime_type if node else "application/octet-stream"
-        return run_async(_get_type())
-
-    def support_etag(self):
-        return True
-
-    def get_etag(self):
-        async def _get_etag():
-            async with async_session_factory() as session:
-                node = await self.provider.vfs.get_node_by_id(session, self.node_id)
-                if not node:
-                    return f"{self.node_id}-0"
-                ts = int(node.updated_at.timestamp()) if node.updated_at else 0
-                return f"{self.node_id}-{node.size}-{ts}"
-        return run_async(_get_etag())
-
-    def support_ranges(self):
-        return True
-
-    def get_last_modified(self):
-        async def _get_mtime():
-            async with async_session_factory() as session:
-                node = await self.provider.vfs.get_node_by_id(session, self.node_id)
-                if node and node.updated_at:
-                    return node.updated_at.timestamp()
-                return time.time()
-        return run_async(_get_mtime())
-
-    def get_creation_date(self):
-        async def _get_ctime():
-            async with async_session_factory() as session:
-                node = await self.provider.vfs.get_node_by_id(session, self.node_id)
-                if node and node.created_at:
-                    return node.created_at.timestamp()
-                return time.time()
-        return run_async(_get_ctime())
-
-    def set_last_modified(self, dest_path, time_stamp, *, dry_run):
-        if dry_run:
-            return True
-        async def _set_mtime():
-            async with async_session_factory() as session:
-                node = await self.provider.vfs.get_node_by_id(session, self.node_id)
-                if node:
-                    node.updated_at = datetime.fromtimestamp(time_stamp, tz=timezone.utc)
-                    await session.commit()
-        run_async(_set_mtime())
-        return True
-
-    def get_content(self):
-        """Streams decrypted bytes to the WebDAV client with bounded memory."""
-        async def _download_all():
-            async with async_session_factory() as session:
-                node = await self.provider.vfs.get_node_by_id(session, self.node_id)
-                if not node:
-                    return io.BytesIO(b"")
-
-                file_key = None
-                if node.encrypted_cek is not None and node.cek_iv is not None:
-                    file_key = self.provider.crypto.unwrap_file_key(node.encrypted_cek, node.cek_iv)
-
-                chunks = sorted(node.chunks, key=lambda c: c.chunk_index)
-                spool = tempfile.SpooledTemporaryFile(max_size=10 * 1024 * 1024, mode="w+b")
-                for chunk in chunks:
-                    data = await self.provider.cache_mgr.get_chunk(chunk.tg_file_id)
-                    if not data:
-                        data = await self.provider.tg_client.download_chunk(chunk.tg_file_id)
-                        await self.provider.cache_mgr.put_chunk(chunk.tg_file_id, data)
-                    decrypted = self.provider.crypto.decrypt_chunk(data, chunk.iv, key=file_key)
-                    spool.write(decrypted)
-                spool.seek(0)
-                return spool
-
-        return run_async(_download_all())
-
-    def begin_write(self, content_type=None):
-        """Returns a buffer for Finder to write content into."""
-        return WebDAVUploadBuffer(self.path, self.provider)
-
-    def delete(self):
-        async def _del():
-            async with async_session_factory() as session:
-                chunks = await self.provider.vfs.delete_node(session, self.node_id, permanent=True)
-                for c in chunks:
-                    if c.tg_message_id:
-                        await self.provider.tg_client.delete_message(c.tg_message_id)
-        run_async(_del())
-
-    def handle_move(self, dest_path: str) -> bool:
-        """Native rename/move handler for WebDAV MOVE requests on files."""
-        async def _move():
-            clean_dest = normalize_path(dest_path)
-            parts = [p for p in clean_dest.strip().split("/") if p]
-            if not parts:
-                return False
-            new_name = parts[-1]
-            parent_dir_path = "/" + "/".join(parts[:-1]) if len(parts) > 1 else "/"
-
-            async with async_session_factory() as session:
-                target_parent = await self.provider.vfs.get_node_by_path(session, parent_dir_path)
-                if not target_parent or not target_parent.is_directory:
-                    target_parent = await self.provider.vfs.create_directory(session, parent_dir_path)
-
-                node = await self.provider.vfs.get_node_by_id(session, self.node_id)
-                if not node:
-                    return False
-
-                # If dest exists, delete it first
-                existing_dest = await self.provider.vfs.get_node_by_path(session, clean_dest)
-                if existing_dest and existing_dest.id != node.id:
-                    await self.provider.vfs.delete_node(session, existing_dest.id, permanent=True)
-
-                if node.parent_id != target_parent.id:
-                    await self.provider.vfs.move_node(session, node.id, target_parent.id)
-                if node.name != new_name:
-                    await self.provider.vfs.rename_node(session, node.id, new_name)
-                return True
-
-        return run_async(_move())
-
-    def handle_copy(self, dest_path: str, depth_infinity: bool) -> bool:
-        """Native copy handler for WebDAV COPY requests on files."""
-        async def _copy():
-            clean_dest = normalize_path(dest_path)
-            parts = [p for p in clean_dest.strip().split("/") if p]
-            if not parts:
-                return False
-            new_name = parts[-1]
-            parent_dir_path = "/" + "/".join(parts[:-1]) if len(parts) > 1 else "/"
-
-            async with async_session_factory() as session:
-                node = await self.provider.vfs.get_node_by_id(session, self.node_id)
-                if not node:
-                    return False
-
-                new_file = await self.provider.vfs.create_file_node(
-                    session=session,
-                    parent_path=parent_dir_path,
-                    filename=new_name,
-                    size=node.size,
-                    mime_type=node.mime_type,
-                    sha256_hash=node.sha256_hash,
-                )
-                new_file.encrypted_cek = node.encrypted_cek
-                new_file.cek_iv = node.cek_iv
-
-                for chunk in node.chunks:
-                    await self.provider.vfs.add_chunk_record(
-                        session=session,
-                        node_id=new_file.id,
-                        chunk_index=chunk.chunk_index,
-                        tg_file_id=chunk.tg_file_id,
-                        tg_message_id=chunk.tg_message_id,
-                        plaintext_size=chunk.plaintext_size,
-                        encrypted_size=chunk.encrypted_size,
-                        iv=chunk.iv,
-                        tag=chunk.tag,
-                        sha256_hash=chunk.sha256_hash,
-                    )
-                return True
-
-        return run_async(_copy())
-
-    def copy_move_single(self, dest_path: str, *, is_move: bool):
-        return self.handle_move(dest_path) if is_move else self.handle_copy(dest_path, False)
-
-
-class WebDAVUploadBuffer:
-    """
-    Spool-backed buffer that spills to disk if >10MB to avoid OOM on constrained RAM (e.g. 512MB).
-    Streams encrypted chunks in chunk_size_bytes increments without buffering the full file in memory.
-    """
-    def __init__(self, path: str, provider: "TelegramDAVProvider"):
-        self.vfs_path = path
-        self.provider = provider
-        self._spool = tempfile.SpooledTemporaryFile(max_size=10 * 1024 * 1024, mode="w+b")
-        self._closed = False
-
-    def write(self, b: bytes):
-        return self._spool.write(b)
-
-    def tell(self):
-        return self._spool.tell()
-
-    def seek(self, offset: int, whence: int = io.SEEK_SET):
-        return self._spool.seek(offset, whence)
-
-    def flush(self):
-        return self._spool.flush()
-
-    def close(self):
-        if self._closed:
-            return
-        self._closed = True
-
-        self._spool.seek(0, io.SEEK_END)
-        data_size = self._spool.tell()
-        self._spool.seek(0)
-
-        if data_size == 0 and self.vfs_path.endswith("/"):
-            self._spool.close()
-            return
-
-        async def _commit_upload():
-            try:
-                parts = [p for p in self.vfs_path.strip().split("/") if p]
-                if not parts:
-                    return
-                filename = parts[-1]
-                parent_dir = "/" + "/".join(parts[:-1]) if len(parts) > 1 else "/"
-
-                # Ignore and swallow OS metadata uploads (.DS_Store, ._*)
-                if is_os_metadata_file(filename):
-                    logger.debug("Swallowed OS metadata file upload: %s (%d bytes)", self.vfs_path, data_size)
-                    return
-
-                file_key = self.provider.crypto.generate_file_key()
-                uploaded_chunks: list[tuple[str, Optional[int]]] = []
-                async with async_session_factory() as session:
-                    file_node = await self.provider.vfs.create_file_node(
-                        session=session,
-                        parent_path=parent_dir,
-                        filename=filename,
-                        size=data_size,
-                        file_key=file_key,
-                    )
-
-                    if data_size > 0:
-                        try:
-                            for chunk in self.provider.chunker.chunk_stream(
-                                self._spool, file_key=file_key, chunk_size_bytes=settings.chunk_size_bytes
-                            ):
-                                chunk_name = f"{file_node.id}_{chunk.chunk_index}.bin"
-                                tg_file_id, tg_msg_id = await self.provider.tg_client.upload_chunk(
-                                    chunk_data=chunk.encrypted_data,
-                                    chunk_name=chunk_name,
-                                    caption=f"WebDAV chunk {chunk.chunk_index} for {filename}",
-                                )
-                                uploaded_chunks.append((tg_file_id, tg_msg_id))
-                                await self.provider.cache_mgr.put_chunk(tg_file_id, chunk.encrypted_data)
-                                await self.provider.vfs.add_chunk_record(
-                                    session=session,
-                                    node_id=file_node.id,
-                                    chunk_index=chunk.chunk_index,
-                                    tg_file_id=tg_file_id,
-                                    tg_message_id=tg_msg_id,
-                                    plaintext_size=chunk.plaintext_size,
-                                    encrypted_size=chunk.encrypted_size,
-                                    iv=chunk.iv,
-                                    tag=chunk.tag,
-                                    sha256_hash=chunk.sha256_hash,
-                                )
-                        except Exception as upload_err:
-                            logger.error(
-                                "WebDAV upload failed for '%s': %s. Rolling back file node and partial chunks...",
-                                filename,
-                                upload_err,
-                            )
-                            try:
-                                await self.provider.vfs.delete_node(session, file_node.id, permanent=True)
-                            except Exception as rollback_err:
-                                logger.error("Failed to delete node %s during WebDAV rollback: %s", file_node.id, rollback_err)
-
-                            for tg_file_id, tg_msg_id in uploaded_chunks:
-                                try:
-                                    if tg_msg_id:
-                                        await self.provider.tg_client.delete_message(tg_msg_id)
-                                    await self.provider.cache_mgr.remove_chunk(tg_file_id)
-                                except Exception:
-                                    pass
-                            raise
-            finally:
-                self._spool.close()
-
-        run_async(_commit_upload())
-
-
-class TelegramDAVCollection(DAVCollection):
-    def __init__(self, path: str, environ: dict, node_id: int, provider: "TelegramDAVProvider"):
-        super().__init__(path, environ)
-        self.node_id = node_id
-        self.provider = provider
-
-    def get_display_name(self):
-        parts = [p for p in self.path.split("/") if p]
-        return parts[-1] if parts else "/"
-
-    def get_member_names(self) -> List[str]:
-        async def _get_members():
-            async with async_session_factory() as session:
-                items = await self.provider.vfs.list_directory(session, parent_id=self.node_id)
-                return [i.name for i in items if not i.is_trash and not is_os_metadata_file(i.name)]
-        return run_async(_get_members())
-
-    def get_last_modified(self):
-        async def _get_mtime():
-            async with async_session_factory() as session:
-                node = await self.provider.vfs.get_node_by_id(session, self.node_id)
-                if node and node.updated_at:
-                    return node.updated_at.timestamp()
-                return time.time()
-        return run_async(_get_mtime())
-
-    def get_creation_date(self):
-        async def _get_ctime():
-            async with async_session_factory() as session:
-                node = await self.provider.vfs.get_node_by_id(session, self.node_id)
-                if node and node.created_at:
-                    return node.created_at.timestamp()
-                return time.time()
-        return run_async(_get_ctime())
-
-    def set_last_modified(self, dest_path, time_stamp, *, dry_run):
-        if dry_run:
-            return True
-        async def _set_mtime():
-            async with async_session_factory() as session:
-                node = await self.provider.vfs.get_node_by_id(session, self.node_id)
-                if node:
-                    node.updated_at = datetime.fromtimestamp(time_stamp, tz=timezone.utc)
-                    await session.commit()
-        run_async(_set_mtime())
-        return True
-
-    def get_member(self, name: str):
-        child_path = normalize_path(f"{self.path}/{name}")
-        return self.provider.get_resource_inst(child_path, self.environ)
-
-    def create_collection(self, name: str):
-        child_path = normalize_path(f"{self.path}/{name}")
-        async def _mkdir():
-            async with async_session_factory() as session:
-                await self.provider.vfs.create_directory(session, child_path)
-        run_async(_mkdir())
+                await self.provider.vfs.create_directory(session, f"{self.path}/{name}")
+        run_async(mkdir())
         return self.get_member(name)
 
-    def create_empty_resource(self, name: str):
-        child_path = normalize_path(f"{self.path}/{name}")
-        if is_os_metadata_file(name):
-            return VirtualMetadataDAVFile(child_path, self.environ, self.provider)
+    def create_empty_resource(self, name):
+        path = public_path(f"{self.path}/{name}")
+        return VirtualMetadataDAVFile(path, self.environ, self.provider) if is_os_metadata_file(name) else TelegramDAVFile(path, self.environ, None, self.provider)
 
-        async def _touch():
-            async with async_session_factory() as session:
-                node = await self.provider.vfs.create_file_node(
-                    session=session,
-                    parent_path=self.path,
-                    filename=name,
-                    size=0,
-                )
-                return node.id
-        node_id = run_async(_touch())
-        return TelegramDAVFile(child_path, self.environ, node_id, self.provider)
-
-    def delete(self):
-        if self.path == "/":
-            raise DAVError(HTTP_FORBIDDEN)
-        async def _del():
-            async with async_session_factory() as session:
-                await self.provider.vfs.delete_node(session, self.node_id, permanent=True)
-        run_async(_del())
-
-    def support_recursive_delete(self) -> bool:
+    def support_recursive_delete(self):
         return True
 
-    def support_recursive_move(self, dest_path: str) -> bool:
+    def support_recursive_move(self, dest_path):
         return True
-
-    def handle_move(self, dest_path: str) -> bool:
-        """Native rename/move handler for WebDAV MOVE requests on folders."""
-        async def _move():
-            clean_dest = normalize_path(dest_path)
-            parts = [p for p in clean_dest.strip().split("/") if p]
-            if not parts:
-                return False
-            new_name = parts[-1]
-            parent_dir_path = "/" + "/".join(parts[:-1]) if len(parts) > 1 else "/"
-
-            async with async_session_factory() as session:
-                target_parent = await self.provider.vfs.get_node_by_path(session, parent_dir_path)
-                if not target_parent or not target_parent.is_directory:
-                    target_parent = await self.provider.vfs.create_directory(session, parent_dir_path)
-
-                node = await self.provider.vfs.get_node_by_id(session, self.node_id)
-                if not node or not node.is_directory:
-                    return False
-
-                # If dest exists, delete it first
-                existing_dest = await self.provider.vfs.get_node_by_path(session, clean_dest)
-                if existing_dest and existing_dest.id != node.id:
-                    await self.provider.vfs.delete_node(session, existing_dest.id, permanent=True)
-
-                if node.parent_id != target_parent.id:
-                    await self.provider.vfs.move_node(session, node.id, target_parent.id)
-                if node.name != new_name:
-                    await self.provider.vfs.rename_node(session, node.id, new_name)
-                return True
-
-        return run_async(_move())
-
-    def handle_copy(self, dest_path: str, depth_infinity: bool) -> bool:
-        """Native copy handler for WebDAV COPY requests on folders."""
-        async def _copy():
-            clean_dest = normalize_path(dest_path)
-            async with async_session_factory() as session:
-                await self.provider.vfs.create_directory(session, clean_dest)
-                return True
-        return run_async(_copy())
-
-    def copy_move_single(self, dest_path: str, *, is_move: bool):
-        return self.handle_move(dest_path) if is_move else self.handle_copy(dest_path, False)
 
 
 class TelegramDAVProvider(DAVProvider):
-    """Custom WsgiDAV Provider mapping WebDAV requests to the Telegram-NAS VFS."""
-
     def __init__(self):
         super().__init__()
-        self.share_path = ""
-        self.mount_path = ""
         self.crypto = get_crypto_engine()
         self.vfs = VirtualFileSystem(self.crypto)
-        self.chunker = FileChunker(self.crypto, chunk_size_bytes=settings.chunk_size_bytes)
         self.tg_client = TelegramStorageClient()
         self.cache_mgr = ChunkCacheManager()
+        _providers.append(self)
 
-    def get_resource_inst(self, path: str, environ: dict):
-        clean_path = normalize_path(path)
-        parts = [p for p in clean_path.split("/") if p]
-        if parts and is_os_metadata_file(parts[-1]):
-            return VirtualMetadataDAVFile(clean_path, environ, self)
+    def service(self):
+        return UploadService(self.crypto, self.tg_client, self.cache_mgr, async_session_factory)
 
-        async def _lookup():
+    def get_resource_inst(self, path, environ):
+        try:
+            clean = public_path(path)
+        except VFSError as exc:
+            raise DAVError(exc.status_code, str(exc)) from exc
+        if is_os_metadata_file(clean.rsplit("/", 1)[-1]):
+            return VirtualMetadataDAVFile(clean, environ, self)
+        async def lookup():
             async with async_session_factory() as session:
-                return await self.vfs.get_node_by_path(session, clean_path)
-
-        node = run_async(_lookup())
+                return await self.vfs.get_node_by_path(session, clean)
+        node = run_async(lookup())
         if not node or node.is_trash:
             return None
-
-        if node.is_directory:
-            return TelegramDAVCollection(clean_path, environ, node.id, self)
-        else:
-            return TelegramDAVFile(clean_path, environ, node.id, self)
+        return TelegramDAVCollection(clean, environ, node.id, self) if node.is_directory else TelegramDAVFile(clean, environ, node.id, self, node)
 
 
-_webdav_server_instance: Optional[wsgi.Server] = None
+async def close_providers():
+    for provider in _providers:
+        await provider.tg_client.close()
 
 
-def get_webdav_app(mount_path: Optional[str] = None) -> WsgiDAVApp:
-    """Builds and returns a WsgiDAV WSGI application configured for Telegram-NAS."""
-    user_cred = {
-        settings.WEBDAV_USERNAME: {
-            "password": settings.WEBDAV_PASSWORD,
-            "roles": ["editor", "admin", "*"],
-        }
-    }
-    config = {
-        "provider_mapping": {"/": TelegramDAVProvider()},
-        "simple_dc": {
-            "user_mapping": {
-                "/": user_cred,
-                "*": user_cred,
-            }
-        },
-        "verbose": 1,
-    }
+_webdav_server_instance = None
+
+
+def get_webdav_app(mount_path=None):
+    users = {settings.WEBDAV_USERNAME: {"password": settings.WEBDAV_PASSWORD, "roles": ["editor", "admin", "*"]}}
+    config = {"provider_mapping": {"/": TelegramDAVProvider()}, "simple_dc": {"user_mapping": {"/": users, "*": users}}, "verbose": 1}
     if mount_path:
         config["mount_path"] = mount_path
     return WsgiDAVApp(config)
 
 
-def start_webdav_server(host: str = "127.0.0.1", port: int = 8081):
-    """Starts the WebDAV server in a background thread."""
+def start_webdav_server(host="127.0.0.1", port=8081):
     global _webdav_server_instance
-    app = get_webdav_app(mount_path=None)
-    server = wsgi.Server((host, port), app)
+    server = wsgi.Server((host, port), get_webdav_app())
     server.shutdown_timeout = 1
     _webdav_server_instance = server
-    logger.info("Starting WebDAV server for Finder mount on http://%s:%s", host, port)
     try:
         server.start()
-    except Exception as e:
-        logger.error("WebDAV server stopped with error: %s", e)
     finally:
         _webdav_server_instance = None
 
 
 def stop_webdav_server():
-    """Gracefully stops the WebDAV Cheroot server instance."""
-    global _webdav_server_instance
-    if _webdav_server_instance is not None:
-        logger.info("Stopping WebDAV server on port %s...", settings.WEBDAV_PORT)
-        try:
-            _webdav_server_instance.stop()
-        except Exception as e:
-            logger.warning("Error stopping WebDAV server: %s", e)
-        _webdav_server_instance = None
+    if _webdav_server_instance:
+        _webdav_server_instance.stop()

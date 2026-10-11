@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 from typing import Optional
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import field_validator
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -10,6 +11,9 @@ class Settings(BaseSettings):
     TELEGRAM_BOT_TOKEN: str = "placeholder_token"
     TELEGRAM_CHANNEL_ID: str = "-1000000000000"
     TELEGRAM_ADMIN_USER_ID: Optional[str] = None
+    TELEGRAM_API_BASE_URL: str = "https://api.telegram.org"
+    TELEGRAM_MOCK_MODE: bool = False
+    CONFIRM_LEGACY_STORAGE_IDENTITY: bool = False
 
     # Cryptography
     NAS_MASTER_PASSWORD: str = "default_master_password_please_change"
@@ -17,11 +21,11 @@ class Settings(BaseSettings):
     # Encryption Mode: "aes_256" (strong default), "aes_128" / "fast" (low CPU), "none" (zero-cpu passthrough)
     ENCRYPTION_MODE: str = "aes_256"
     PBKDF2_ITERATIONS: Optional[int] = None
-    CHUNK_SIZE_MB: int = 30  # Default 30MB
+    CHUNK_SIZE_MB: int = 19  # Encrypted payload stays below hosted getFile's 20 MB limit
 
     # WebNAS Server
     PORT: Optional[int] = None
-    SERVER_HOST: str = "0.0.0.0"
+    SERVER_HOST: str = "127.0.0.1"
     SERVER_PORT: int = 8080
 
     # CORS Settings (for Vercel or external frontends)
@@ -31,10 +35,10 @@ class Settings(BaseSettings):
         "http://localhost:8080",
         "http://127.0.0.1:8080",
     ]
-    CORS_ORIGIN_REGEX: Optional[str] = r"https://.*\.vercel\.app"
+    CORS_ORIGIN_REGEX: Optional[str] = None
 
     # Web Auth
-    WEB_AUTH_ENABLED: bool = False
+    WEB_AUTH_ENABLED: bool = True
     WEB_USERNAME: str = "admin"
     WEB_PASSWORD: str = "adminpassword"
 
@@ -54,18 +58,40 @@ class Settings(BaseSettings):
     # Local Sync Watcher
     WATCHER_ENABLED: bool = False
     SYNC_FOLDER_PATH: str = "~/TelegramNAS_Sync"
+    BACKUP_INTERVAL_HOURS: int = 0
+    MAX_CONCURRENT_UPLOADS: int = 3
 
     model_config = SettingsConfigDict(
-        env_file=str(BASE_DIR / ".env"),
+        env_file=os.environ.get("NAS_ENV_FILE", str(BASE_DIR / ".env")),
         env_file_encoding="utf-8",
         extra="ignore"
     )
 
+    @field_validator("TELEGRAM_CHANNEL_ID")
+    @classmethod
+    def immutable_channel_id(cls, value):
+        import re
+        if not re.fullmatch(r"-?[0-9]+", value.strip()):
+            raise ValueError("Use the immutable numeric Telegram channel ID, not a mutable @username")
+        return str(int(value.strip()))
+
+    @property
+    def storage_identity(self) -> dict:
+        prefix = self.TELEGRAM_BOT_TOKEN.split(":", 1)[0]
+        return {"bot_id": "mock" if self.TELEGRAM_MOCK_MODE else prefix if prefix.isdecimal() else None,
+                "channel_id": self.TELEGRAM_CHANNEL_ID}
+
     @property
     def chunk_size_bytes(self) -> int:
-        # Clamp chunk size between 1MB and 49MB (Telegram Bot API limit is 50MB)
-        clamped_mb = max(1, min(49, self.CHUNK_SIZE_MB))
+        # 19 MiB plus GCM tag is below the hosted Bot API's 20 MB download limit.
+        clamped_mb = max(1, min(19, self.CHUNK_SIZE_MB))
         return clamped_mb * 1024 * 1024
+
+    @property
+    def vault_dir(self) -> Path:
+        if not self.DATABASE_URL.startswith("sqlite+aiosqlite:///") or self.DATABASE_URL.endswith(":memory:"):
+            return BASE_DIR / "data"
+        return Path(self.DATABASE_URL.removeprefix("sqlite+aiosqlite:///")).expanduser().resolve().parent
 
     @property
     def resolved_cache_dir(self) -> Path:

@@ -7,50 +7,62 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 
 def get_persistent_salt() -> bytes:
-    """
-    Resolves and returns a stable encryption salt.
-    Priority:
-    1. settings.NAS_ENCRYPTION_SALT (if configured in .env)
-    2. data/encryption_salt.hex (fast file cache)
-    3. SQLite system_metadata table (key='encryption_salt')
-    4. Generate new stable 16-byte salt and persist it to data/encryption_salt.hex
-    """
-    from config import settings, BASE_DIR
-    if settings.NAS_ENCRYPTION_SALT and settings.NAS_ENCRYPTION_SALT.strip():
-        return bytes.fromhex(settings.NAS_ENCRYPTION_SALT.strip())
+    """DB metadata is authoritative after restore; file is a first-boot cache."""
+    from config import settings
+    from pathlib import Path
+    import sqlite3
+    from urllib.parse import quote
+    def parse(value):
+        salt = bytes.fromhex(value.strip())
+        if len(salt) != 16:
+            raise ValueError("Vault salt must contain exactly 16 bytes")
+        return salt
+    configured = parse(settings.NAS_ENCRYPTION_SALT) if settings.NAS_ENCRYPTION_SALT.strip() else None
+    db_salt = None
+    if settings.DATABASE_URL.startswith("sqlite+aiosqlite:///") and not settings.DATABASE_URL.endswith(":memory:"):
+        db_file = Path(settings.DATABASE_URL.removeprefix("sqlite+aiosqlite:///")).expanduser().resolve()
+        if db_file.exists():
+            try:
+                with sqlite3.connect(f"file:{quote(str(db_file))}?mode=ro", uri=True) as conn:
+                    row = conn.execute("SELECT value FROM system_metadata WHERE key='encryption_salt'").fetchone()
+                    if row:
+                        db_salt = parse(row[0])
+            except sqlite3.OperationalError as exc:
+                if "no such table" not in str(exc):
+                    raise
+    if configured:
+        if db_salt and configured != db_salt:
+            raise RuntimeError("NAS_ENCRYPTION_SALT conflicts with durable vault metadata")
+        return configured
+    if db_salt:
+        return db_salt
+    salt_file = settings.vault_dir / "encryption_salt.hex"
+    import fcntl
+    salt_file.parent.mkdir(parents=True, exist_ok=True)
+    with (salt_file.parent / ".salt.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if salt_file.exists():
+            return parse(salt_file.read_text())
+        salt = secrets.token_bytes(16)
+        persist_salt(salt)
+        return salt
 
-    salt_file = BASE_DIR / "data" / "encryption_salt.hex"
-    if salt_file.exists():
-        try:
-            val = salt_file.read_text().strip()
-            if val:
-                return bytes.fromhex(val)
-        except Exception:
-            pass
 
-    db_file = BASE_DIR / "data" / "telegram_nas.db"
-    if db_file.exists():
-        try:
-            import sqlite3
-            with sqlite3.connect(str(db_file)) as conn:
-                cursor = conn.cursor()
-                cursor.execute("SELECT value FROM system_metadata WHERE key='encryption_salt'")
-                row = cursor.fetchone()
-                if row and row[0]:
-                    salt_bytes = bytes.fromhex(row[0].strip())
-                    salt_file.parent.mkdir(parents=True, exist_ok=True)
-                    salt_file.write_text(salt_bytes.hex())
-                    return salt_bytes
-        except Exception:
-            pass
-
-    new_salt = secrets.token_bytes(16)
+def persist_salt(salt: bytes):
+    from config import settings
+    import tempfile
+    from pathlib import Path
+    destination = settings.vault_dir / "encryption_salt.hex"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(dir=destination.parent, prefix=".salt-")
     try:
-        salt_file.parent.mkdir(parents=True, exist_ok=True)
-        salt_file.write_text(new_salt.hex())
-    except Exception:
-        pass
-    return new_salt
+        with os.fdopen(fd, "w") as output:
+            output.write(salt.hex())
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temp, destination)
+    finally:
+        Path(temp).unlink(missing_ok=True)
 
 
 def normalize_mode(mode_str: Optional[str]) -> str:
@@ -75,12 +87,12 @@ def get_crypto_engine(
 ) -> "CryptoEngine":
     """Returns the shared CryptoEngine singleton using persistent salt and active mode."""
     global _GLOBAL_CRYPTO_ENGINE
-    if _GLOBAL_CRYPTO_ENGINE is None or salt is not None or mode is not None:
+    if _GLOBAL_CRYPTO_ENGINE is None or master_password is not None or salt is not None or mode is not None:
         from config import settings
-        pwd = master_password or settings.NAS_MASTER_PASSWORD
+        pwd = settings.NAS_MASTER_PASSWORD if master_password is None else master_password
         chosen_mode = mode or settings.ENCRYPTION_MODE
         engine = CryptoEngine(pwd, salt=salt, mode=chosen_mode)
-        if salt is None and mode is None:
+        if master_password is None and salt is None and mode is None:
             _GLOBAL_CRYPTO_ENGINE = engine
         return engine
     return _GLOBAL_CRYPTO_ENGINE
@@ -109,6 +121,7 @@ class CryptoEngine:
             raise ValueError("Master password must not be empty")
 
         from config import settings
+        self._password = master_password
         self.mode = normalize_mode(mode or getattr(settings, "ENCRYPTION_MODE", "aes_256"))
 
         # Configure PBKDF2 iterations
@@ -137,6 +150,8 @@ class CryptoEngine:
             self.salt = bytes.fromhex(salt) if salt else get_persistent_salt()
         else:
             self.salt = salt
+        if len(self.salt) != 16:
+            raise ValueError("Vault salt must contain exactly 16 bytes")
 
         if self.mode == "none":
             self.master_key = b"\x00" * 16
@@ -222,8 +237,8 @@ class CryptoEngine:
         """
         Decrypts an AES-GCM chunk (or returns data directly in none mode).
         """
-        if iv == b"\x00" * self.NONCE_LENGTH_BYTES and (key is None or key == b""):
-            # Zero-CPU passthrough chunk
+        if iv == b"\x00" * self.NONCE_LENGTH_BYTES and (key == b"" or (key is None and self.mode == "none")):
+            # Passthrough requires an explicit plaintext key or plaintext vault.
             return encrypted_data
 
         enc_key = key if key is not None else self.master_key
@@ -253,13 +268,30 @@ class CryptoEngine:
             raise ValueError("Payload is too short to be valid ciphertext")
 
         iv = payload[:self.NONCE_LENGTH_BYTES]
-        if iv == b"\x00" * self.NONCE_LENGTH_BYTES and (key is None or key == b""):
+        if iv == b"\x00" * self.NONCE_LENGTH_BYTES:
+            if self.mode != "none" or key not in (None, b""):
+                raise ValueError("Unauthenticated plaintext payload rejected")
             return payload[self.NONCE_LENGTH_BYTES + self.TAG_LENGTH_BYTES:]
 
         encrypted = payload[self.NONCE_LENGTH_BYTES:]
         enc_key = key if key is not None else self.master_key
         aesgcm = AESGCM(enc_key)
         return aesgcm.decrypt(iv, encrypted, None)
+
+    def make_password_check(self) -> str:
+        key = self._derive_key(self._password.encode(), self.salt, iterations=100_000)
+        iv = secrets.token_bytes(12)
+        return "v2:" + (iv + AESGCM(key).encrypt(iv, b"telegram-nas-vault-key-check-v1", None)).hex()
+
+    def verify_password_check(self, value: str):
+        if value.startswith("v2:"):
+            payload = bytes.fromhex(value[3:])
+            key = self._derive_key(self._password.encode(), self.salt, iterations=100_000)
+            plain = AESGCM(key).decrypt(payload[:12], payload[12:], None)
+        else:
+            plain = self.decrypt_payload_self_contained(bytes.fromhex(value))
+        if plain != b"telegram-nas-vault-key-check-v1":
+            raise ValueError("Invalid vault password check")
 
     @property
     def salt_hex(self) -> str:
