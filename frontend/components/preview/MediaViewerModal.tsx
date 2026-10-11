@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { X, Download, Film, Music, FileText, AlertTriangle, Loader2, ExternalLink } from "lucide-react";
+import { X, Download, FileText, AlertTriangle, Loader2, ExternalLink } from "lucide-react";
 import { FileNode } from "@/lib/types";
-import { getDownloadUrl, getStreamUrl, getPreviewUrl } from "@/lib/api";
+import { getDownloadUrl, getStreamUrl, getPreviewUrl, apiFetch } from "@/lib/api";
 import { formatBytes } from "@/lib/utils";
 import FileIcon from "@/components/files/FileIcon";
 import TextViewer from "./TextViewer";
@@ -19,8 +19,12 @@ interface MediaViewerModalProps {
 }
 
 export default function MediaViewerModal({ item, onClose }: MediaViewerModalProps) {
+  return item ? <FilePreview key={item.id} item={item} onClose={onClose} /> : null;
+}
+
+function FilePreview({ item, onClose }: MediaViewerModalProps) {
   const [textContent, setTextContent] = useState<string | null>(null);
-  const [loadingText, setLoadingText] = useState(false);
+  const [loadingText, setLoadingText] = useState(true);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
   const mime = item?.mime_type?.toLowerCase() || "";
@@ -42,38 +46,35 @@ export default function MediaViewerModal({ item, onClose }: MediaViewerModalProp
       "rs", "c", "cpp", "h", "java", "kt", "rb", "php"
     ].includes(ext);
 
+  const limitError = item && ((isText && item.size > 10 * 1024 * 1024) || (isPdf && item.size > 50 * 1024 * 1024))
+    ? "This file exceeds the preview size limit. Download it instead." : null;
   useEffect(() => {
-    setPreviewError(null);
-    setTextContent(null);
-
-    if (!item) return;
-
+    const controller = new AbortController();
+    if (!item || limitError) return;
     if (isText) {
-      setLoadingText(true);
-      fetch(getDownloadUrl(item.id))
+      apiFetch(getDownloadUrl(item.id, item.revision), { signal: controller.signal })
         .then(async (res) => {
           if (!res.ok) {
-            let detail = "Failed to load preview";
-            try {
-              const errJson = await res.json();
-              if (errJson.detail) detail = errJson.detail;
-            } catch {
-              detail = await res.text();
-            }
+            let detail = `Failed to load preview (HTTP ${res.status})`;
+            const body = await res.text();
+            try { detail = JSON.parse(body).detail || detail; } catch { /* use status */ }
             throw new Error(detail || `HTTP ${res.status}`);
           }
           return res.text();
         })
         .then((txt) => {
+          if (controller.signal.aborted) return;
           setTextContent(txt);
           setLoadingText(false);
         })
         .catch((err) => {
+          if (controller.signal.aborted) return;
           setPreviewError(err.message || "Failed to load file contents.");
           setLoadingText(false);
         });
     }
-  }, [item, isText]);
+    return () => controller.abort();
+  }, [item, isText, limitError]);
 
   if (!item) return null;
 
@@ -102,7 +103,7 @@ export default function MediaViewerModal({ item, onClose }: MediaViewerModalProp
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {isPdf && (
               <a
-                href={getPreviewUrl(item.id)}
+                href={getPreviewUrl(item.id, item.revision)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center gap-1 sm:gap-1.5 px-2.5 py-1.5 text-xs rounded-xl bg-cyan-500/10 text-cyan-400 hover:bg-cyan-500/20 transition-colors border border-cyan-500/20 font-medium"
@@ -114,7 +115,7 @@ export default function MediaViewerModal({ item, onClose }: MediaViewerModalProp
             )}
 
             <a
-              href={getDownloadUrl(item.id)}
+              href={getDownloadUrl(item.id, item.revision)}
               download
               className="flex items-center gap-1 sm:gap-1.5 px-2.5 py-1.5 text-xs rounded-xl bg-white/5 text-neutral-300 hover:text-white hover:bg-white/10 transition-colors border border-white/5 font-medium"
               title="Download file"
@@ -135,14 +136,14 @@ export default function MediaViewerModal({ item, onClose }: MediaViewerModalProp
 
         {/* Content Viewer Body */}
         <div className="flex-1 overflow-hidden p-2 sm:p-3 flex flex-col bg-black/40 min-h-0">
-          {previewError ? (
+          {previewError || limitError ? (
             <div className="flex-1 flex flex-col items-center justify-center p-12 text-center max-w-md mx-auto animate-in fade-in zoom-in-95 duration-200">
               <div className="w-14 h-14 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 mb-4 shadow-[0_0_30px_rgba(245,158,11,0.2)]">
                 <AlertTriangle className="w-7 h-7" />
               </div>
-              <h4 className="text-sm font-semibold text-neutral-100 mb-1">Unable to Decrypt / Preview File</h4>
+              <h4 className="text-sm font-semibold text-neutral-100 mb-1">Preview Unavailable</h4>
               <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
-                {previewError}
+                {previewError || limitError}
               </p>
               <div className="mt-6 flex items-center gap-3">
                 <button
@@ -152,7 +153,7 @@ export default function MediaViewerModal({ item, onClose }: MediaViewerModalProp
                   Dismiss
                 </button>
                 <a
-                  href={getDownloadUrl(item.id)}
+                  href={getDownloadUrl(item.id, item.revision)}
                   download
                   className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium text-black bg-cyan-400 hover:bg-cyan-300 transition-all shadow-md font-semibold"
                 >
@@ -164,31 +165,35 @@ export default function MediaViewerModal({ item, onClose }: MediaViewerModalProp
           ) : isVideo ? (
             <div className="flex-1 flex items-center justify-center p-4">
               <video
+                key={item.id}
                 controls
                 autoPlay
-                onError={() => setPreviewError("Media streaming failed: Could not decrypt file chunks from Telegram.")}
+                onError={() => setPreviewError("Playback failed: the file may have changed, the server may be unavailable, or the codec may be unsupported.")}
                 className="max-w-full max-h-[75vh] rounded-xl shadow-2xl outline-none"
               >
-                <source src={getStreamUrl(item.id)} type={mime || "video/mp4"} />
+                <source src={getStreamUrl(item.id, item.revision)} type={mime || "video/mp4"} />
                 Your browser does not support HTML5 video streaming.
               </video>
             </div>
           ) : isAudio ? (
             <AudioViewer
+              key={item.id}
               item={item}
-              streamUrl={getStreamUrl(item.id)}
+              streamUrl={getStreamUrl(item.id, item.revision)}
               onError={(msg) => setPreviewError(msg)}
             />
           ) : isImage ? (
             <ImageViewer
-              src={getPreviewUrl(item.id)}
+              key={item.id}
+              src={getPreviewUrl(item.id, item.revision)}
               alt={item.name}
-              onError={() => setPreviewError("Image failed to render: Authentication tag mismatch or corrupted stream.")}
+              onError={() => setPreviewError("Image unavailable: the file may have changed, the server may be unavailable, or the image format may be unsupported.")}
             />
           ) : isPdf ? (
             <PdfViewer
-              src={getPreviewUrl(item.id)}
-              downloadUrl={getDownloadUrl(item.id)}
+              key={item.id}
+              src={getPreviewUrl(item.id, item.revision)}
+              downloadUrl={getDownloadUrl(item.id, item.revision)}
               filename={item.name}
             />
           ) : isText ? (
@@ -214,7 +219,7 @@ export default function MediaViewerModal({ item, onClose }: MediaViewerModalProp
                 This file format cannot be rendered directly in-browser. You can download the decrypted file directly.
               </p>
               <a
-                href={getDownloadUrl(item.id)}
+                href={getDownloadUrl(item.id, item.revision)}
                 download
                 className="mt-6 flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold text-black bg-gradient-to-r from-cyan-400 to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 shadow-lg transition-all"
               >

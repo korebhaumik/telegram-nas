@@ -1,122 +1,116 @@
 import { DirectoryResponse, FileNode, SearchResponse, SystemStatsResponse } from "./types";
 
 export const SERVER_URL_STORAGE_KEY = "nas_server_url";
+const memoryStorage = new Map<string, string>();
+function stored(kind: "local" | "session", key: string): string | null {
+  try { return (kind === "local" ? localStorage : sessionStorage).getItem(key); }
+  catch { return memoryStorage.get(`${kind}:${key}`) || null; }
+}
+function save(kind: "local" | "session", key: string, value: string | null): void {
+  if (value === null) memoryStorage.delete(`${kind}:${key}`); else memoryStorage.set(`${kind}:${key}`, value);
+  try {
+    const storage = kind === "local" ? localStorage : sessionStorage;
+    if (value === null) storage.removeItem(key); else storage.setItem(key, value);
+  } catch { /* Tab-local fallback when browser storage is unavailable. */ }
+}
+if (typeof window !== "undefined") window.addEventListener("storage", event => {
+  if (event.key === SERVER_URL_STORAGE_KEY || event.key === null) window.dispatchEvent(new CustomEvent("nas_server_url_changed"));
+});
+
+export function normalizeServerUrl(value: string): string {
+  if (!value.trim()) return "";
+  const url = new URL(value.trim());
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+    throw new Error("Use an HTTP(S) server URL without credentials, query, or fragment");
+  }
+  return url.toString().replace(/\/+$/, "");
+}
 
 export function getCustomServerUrl(): string {
   if (typeof window === "undefined") return "";
-  return localStorage.getItem(SERVER_URL_STORAGE_KEY) || "";
+  try { return normalizeServerUrl(stored("local", SERVER_URL_STORAGE_KEY) || ""); }
+  catch { return ""; }
 }
 
 export function isCustomServerUrlSet(): boolean {
-  return Boolean(getCustomServerUrl().trim());
+  return Boolean(getCustomServerUrl());
 }
 
 export function getApiBase(): string {
-  if (typeof window !== "undefined") {
-    const custom = localStorage.getItem(SERVER_URL_STORAGE_KEY);
-    if (custom && custom.trim()) {
-      return custom.trim().replace(/\/+$/, "");
-    }
-  }
-  const envUrl = process.env.NEXT_PUBLIC_API_URL;
-  if (envUrl && envUrl.trim()) {
-    return envUrl.trim().replace(/\/+$/, "");
-  }
-  return "";
-}
-
-export function isLocalUrl(urlString?: string): boolean {
-  if (!urlString || !urlString.trim()) return false;
-  try {
-    const formatted = urlString.includes("://") ? urlString : `http://${urlString}`;
-    const url = new URL(formatted);
-    const host = url.hostname.toLowerCase();
-    return (
-      host === "localhost" ||
-      host === "127.0.0.1" ||
-      host === "0.0.0.0" ||
-      host === "::1" ||
-      host === "[::1]" ||
-      host.endsWith(".local")
-    );
-  } catch {
-    const lower = urlString.toLowerCase();
-    return lower.includes("localhost") || lower.includes("127.0.0.1") || lower.includes("0.0.0.0");
-  }
+  return getCustomServerUrl() || (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/+$/, "");
 }
 
 export function getDefaultApiUrl(): string {
-  if (process.env.NEXT_PUBLIC_API_URL && process.env.NEXT_PUBLIC_API_URL.trim()) {
-    return process.env.NEXT_PUBLIC_API_URL.trim().replace(/\/+$/, "");
-  }
-  if (typeof window !== "undefined" && window.location.origin) {
-    return window.location.origin;
-  }
-  return "http://127.0.0.1:8080";
+  return (process.env.NEXT_PUBLIC_API_URL || (typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8080")).replace(/\/+$/, "");
 }
 
 export function getEffectiveApiUrl(): string {
-  const custom = getCustomServerUrl();
-  if (custom && custom.trim()) {
-    return custom.trim().replace(/\/+$/, "");
+  return getApiBase() || getDefaultApiUrl();
+}
+
+export function isLocalUrl(value?: string): boolean {
+  try {
+    const host = new URL(value || "").hostname;
+    return ["localhost", "127.0.0.1", "[::1]", "::1"].includes(host);
+  } catch { return false; }
+}
+
+function sessionKey(base = getApiBase()): string {
+  return `nas_session:${base || (typeof window !== "undefined" ? window.location.origin : "")}`;
+}
+
+export function getAuthHeaders(base = getApiBase()): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  const token = stored("session", sessionKey(base));
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+export async function apiFetch(input: RequestInfo | URL, options: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(options.headers);
+  const base = new URL(getEffectiveApiUrl());
+  const target = new URL(input instanceof Request ? input.url : String(input), getDefaultApiUrl());
+  if (target.origin === base.origin && target.pathname.startsWith(`${base.pathname.replace(/\/+$/, "")}/api/`) && !target.searchParams.has("access_token")) {
+    for (const [name, value] of Object.entries(getAuthHeaders())) headers.set(name, value);
   }
-  return getDefaultApiUrl();
+  return fetch(input, { ...options, headers, cache: "no-store" });
+}
+
+export async function loginServer(target: string, username: string, password: string): Promise<void> {
+  const base = normalizeServerUrl(target);
+  const effective = base || getDefaultApiUrl();
+  if (new URL(effective).protocol !== "https:" && !isLocalUrl(effective)) {
+    throw new Error("Remote login requires HTTPS to protect credentials and decrypted files");
+  }
+  const bytes = new TextEncoder().encode(`${username}:${password}`);
+  const encoded = btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(""));
+  const response = await fetch(`${base}/api/auth/session`, { method: "POST", headers: { Authorization: `Basic ${encoded}` }, signal: AbortSignal.timeout(8000) });
+  if (!response.ok) throw new Error("Login failed; check WEB_USERNAME and WEB_PASSWORD");
+  const data = await response.json();
+  save("session", sessionKey(base), data.access_token);
+  save("session", `${sessionKey(base)}:media`, data.media_token);
 }
 
 export function getFinderMountUrl(stats?: SystemStatsResponse | null): string {
-  const custom = getCustomServerUrl().trim();
-  const envUrl = (process.env.NEXT_PUBLIC_API_URL || "").trim();
-
-  let configuredServer = "";
-  if (custom) {
-    configuredServer = custom;
-  } else if (envUrl) {
-    configuredServer = envUrl;
-  } else if (typeof window !== "undefined" && window.location.origin) {
-    const hostname = window.location.hostname;
-    const isLocal = !hostname || hostname === "localhost" || hostname === "127.0.0.1" || hostname === "0.0.0.0";
-    if (!isLocal) {
-      configuredServer = window.location.origin;
-    }
+  if (stats?.config.webdav_enabled === false) return "";
+  const advertised = stats?.config.webdav_url;
+  if (advertised?.startsWith("http")) {
+    if (isLocalUrl(advertised) && !isLocalUrl(getEffectiveApiUrl())) return ""; // requires a user-managed tunnel
+    return advertised;
   }
-
-  // If a server is configured, correspond to the actual server mount
-  if (configuredServer) {
-    const cleanBase = configuredServer.replace(/\/+$/, "");
-    if (stats?.config?.webdav_standalone_port && stats?.config?.webdav_port) {
-      try {
-        const u = new URL(cleanBase);
-        return `${u.protocol}//${u.hostname}:${stats.config.webdav_port}`;
-      } catch {
-        return `${cleanBase}:${stats.config.webdav_port}`;
-      }
-    }
-    const mountPath = stats?.config?.webdav_mount_path || "/webdav";
-    const cleanMountPath = mountPath.startsWith("/") ? mountPath : `/${mountPath}`;
-    return `${cleanBase}${cleanMountPath}`;
-  }
-
-  // If not configured, fall back to local mount
-  const localPort = stats?.config?.webdav_port || 8081;
-  return `http://127.0.0.1:${localPort}`;
+  const configured = getApiBase();
+  const origin = getDefaultApiUrl();
+  const base = configured || (isLocalUrl(origin) && new URL(origin).port === "3000" ? "http://127.0.0.1:8080" : origin);
+  return `${base}${advertised || stats?.config.webdav_mount_path || "/webdav"}`;
 }
 
 export function setCustomServerUrl(url: string): void {
   if (typeof window === "undefined") return;
-  const cleanUrl = url.trim().replace(/\/+$/, "");
-  if (cleanUrl) {
-    localStorage.setItem(SERVER_URL_STORAGE_KEY, cleanUrl);
-  } else {
-    localStorage.removeItem(SERVER_URL_STORAGE_KEY);
-  }
-  window.dispatchEvent(new CustomEvent("nas_server_url_changed", { detail: { url: cleanUrl } }));
+  const clean = normalizeServerUrl(url);
+  save("local", SERVER_URL_STORAGE_KEY, clean);
+  window.dispatchEvent(new CustomEvent("nas_server_url_changed"));
 }
 
-export function clearCustomServerUrl(): void {
-  if (typeof window === "undefined") return;
-  localStorage.removeItem(SERVER_URL_STORAGE_KEY);
-  window.dispatchEvent(new CustomEvent("nas_server_url_changed", { detail: { url: "" } }));
-}
+export function clearCustomServerUrl(): void { setCustomServerUrl(""); }
 
 export interface ConnectionTestResult {
   ok: boolean;
@@ -126,172 +120,68 @@ export interface ConnectionTestResult {
   error?: string;
 }
 
-export async function testServerConnection(targetUrl?: string): Promise<ConnectionTestResult> {
-  const base = targetUrl !== undefined ? targetUrl.trim().replace(/\/+$/, "") : getApiBase();
-  const endpoint = `${base}/api/system/stats`;
+export async function testServerConnection(targetUrl?: string, username?: string, password?: string): Promise<ConnectionTestResult> {
   const start = performance.now();
   try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
-    const res = await fetch(endpoint, {
-      signal: controller.signal,
-      headers: { Accept: "application/json" },
-    });
-    clearTimeout(timeoutId);
-    const latencyMs = Math.round(performance.now() - start);
-
-    if (!res.ok) {
-      return {
-        ok: false,
-        statusText: `HTTP ${res.status}: ${res.statusText}`,
-        latencyMs,
-        error: `Server responded with HTTP ${res.status} (${res.statusText})`,
-      };
-    }
-
-    const data: SystemStatsResponse = await res.json();
-    return {
-      ok: true,
-      statusText: "Connected",
-      latencyMs,
-      stats: data,
-    };
-  } catch (err: unknown) {
-    const latencyMs = Math.round(performance.now() - start);
-    let errorMsg = err instanceof Error ? err.message : "Failed to reach server";
-    const errName = err instanceof Error ? err.name : "";
-    if (errName === "AbortError") {
-      errorMsg = "Connection timed out after 8 seconds";
-    } else if (errorMsg.includes("Failed to fetch") || errorMsg.includes("NetworkError")) {
-      errorMsg = "Unable to reach server. Check the URL and ensure CORS_ORIGINS on the backend includes this frontend origin.";
-    }
-    return {
-      ok: false,
-      statusText: "Connection Failed",
-      latencyMs,
-      error: errorMsg,
-    };
+    // Blank means default, never the previously saved custom server.
+    const base = targetUrl === undefined ? getApiBase() : normalizeServerUrl(targetUrl);
+    if (username && password) await loginServer(base, username, password);
+    const response = await fetch(`${base}/api/system/stats`, { headers: getAuthHeaders(base), signal: AbortSignal.timeout(8000), cache: "no-store" });
+    if (!response.ok) throw new Error(response.status === 401 ? "Login required" : `HTTP ${response.status}`);
+    const stats: SystemStatsResponse = await response.json();
+    if (!stats.storage || !stats.config) throw new Error("Endpoint is not a Telegram NAS server");
+    return { ok: true, statusText: stats.config.mock_storage ? "Connected (mock storage; no Telegram)" : stats.status === "online" ? "Connected" : "Connected (storage degraded)", latencyMs: Math.round(performance.now() - start), stats };
+  } catch (error) {
+    return { ok: false, statusText: "Connection failed", error: error instanceof Error ? error.message : "Connection failed" };
   }
 }
 
-export async function fetchDirectory(path: string = "/", trash: boolean = false): Promise<DirectoryResponse> {
-  const params = new URLSearchParams();
-  if (trash) {
-    params.set("trash", "true");
-  } else {
-    params.set("path", path);
+async function jsonRequest<T>(path: string, options?: RequestInit): Promise<T> {
+  const response = await apiFetch(`${getApiBase()}${path}`, options);
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({ detail: response.statusText }));
+    throw new Error(data.detail || `HTTP ${response.status}`);
   }
-
-  const res = await fetch(`${getApiBase()}/api/files?${params.toString()}`);
-  if (!res.ok) {
-    throw new Error(`Failed to load directory: ${res.statusText}`);
-  }
-  return res.json();
+  return response.json();
 }
 
-export async function searchFiles(query: string, trash: boolean = false): Promise<FileNode[]> {
-  const params = new URLSearchParams({ q: query });
-  if (trash) params.set("trash", "true");
-
-  const res = await fetch(`${getApiBase()}/api/files/search?${params.toString()}`);
-  if (!res.ok) {
-    throw new Error(`Failed to search: ${res.statusText}`);
-  }
-  const data: SearchResponse = await res.json();
-  return data.results;
+export function fetchDirectory(path = "/", trash = false, signal?: AbortSignal): Promise<DirectoryResponse> {
+  return jsonRequest(`/api/files?${new URLSearchParams({ path, trash: String(trash) })}`, { signal });
 }
 
-export async function createFolder(path: string): Promise<{ status: string; node: FileNode }> {
-  const res = await fetch(`${getApiBase()}/api/files/mkdir`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ path }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || "Failed to create directory");
-  }
-  return res.json();
+export function fetchTrashDirectory(id: number, signal?: AbortSignal): Promise<{ current: FileNode; items: FileNode[] }> {
+  return jsonRequest(`/api/files/trash/${id}`, { signal });
 }
 
-export async function renameNode(nodeId: number, newName: string): Promise<{ status: string; node: FileNode }> {
-  const res = await fetch(`${getApiBase()}/api/files/rename`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ node_id: nodeId, new_name: newName }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || "Failed to rename");
-  }
-  return res.json();
+export async function searchFiles(query: string, trash = false, signal?: AbortSignal): Promise<FileNode[]> {
+  const response = await jsonRequest<SearchResponse>(`/api/files/search?${new URLSearchParams({ q: query, trash: String(trash) })}`, { signal });
+  return response.results;
 }
 
-export async function moveNode(nodeId: number, targetDirId: number): Promise<{ status: string; node: FileNode }> {
-  const res = await fetch(`${getApiBase()}/api/files/move`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ node_id: nodeId, target_dir_id: targetDirId }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || "Failed to move");
-  }
-  return res.json();
+function post<T>(path: string, body?: object): Promise<T> {
+  return jsonRequest(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
 }
 
-export async function deleteNode(nodeId: number, permanent: boolean = false): Promise<{ status: string; permanent: boolean }> {
-  const res = await fetch(`${getApiBase()}/api/files/${nodeId}?permanent=${permanent}`, {
-    method: "DELETE",
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || "Failed to delete item");
-  }
-  return res.json();
+export function createFolder(path: string): Promise<{ status: string; node: FileNode }> { return post("/api/files/mkdir", { path }); }
+export function renameNode(nodeId: number, newName: string): Promise<{ status: string; node: FileNode }> { return post("/api/files/rename", { node_id: nodeId, new_name: newName }); }
+export function moveNode(nodeId: number, targetDirId: number): Promise<{ status: string; node: FileNode }> { return post("/api/files/move", { node_id: nodeId, target_dir_id: targetDirId }); }
+export function deleteNode(nodeId: number, permanent = false): Promise<{ status: string; permanent: boolean }> { return jsonRequest(`/api/files/${nodeId}?permanent=${permanent}`, { method: "DELETE" }); }
+export function restoreNode(nodeId: number): Promise<{ status: string }> { return post(`/api/files/restore/${nodeId}`); }
+export async function cancelUpload(id: string, base = getApiBase()): Promise<{ status: string }> {
+  const response = await fetch(`${base}/api/files/uploads/${id}`, { method: "DELETE", headers: getAuthHeaders(base) });
+  if (!response.ok) throw new Error("Backend cancellation could not be confirmed");
+  return response.json();
 }
+export function fetchSystemStats(signal?: AbortSignal): Promise<SystemStatsResponse> { return jsonRequest("/api/system/stats", { signal }); }
+export function clearCache(): Promise<{ status: string; message: string }> { return post("/api/system/cache/clear"); }
 
-export async function restoreNode(nodeId: number): Promise<{ status: string }> {
-  const res = await fetch(`${getApiBase()}/api/files/restore/${nodeId}`, {
-    method: "POST",
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || "Failed to restore item");
-  }
-  return res.json();
+function mediaUrl(path: string): string {
+  const base = getApiBase();
+  const token = typeof window !== "undefined" ? stored("session", `${sessionKey(base)}:media`) : null;
+  return `${base}${path}${token ? `${path.includes("?") ? "&" : "?"}access_token=${encodeURIComponent(token)}` : ""}`;
 }
-
-export async function fetchSystemStats(): Promise<SystemStatsResponse> {
-  const res = await fetch(`${getApiBase()}/api/system/stats`);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch system stats: ${res.statusText}`);
-  }
-  return res.json();
-}
-
-export async function clearCache(): Promise<{ status: string; message: string }> {
-  const res = await fetch(`${getApiBase()}/api/system/cache/clear`, {
-    method: "POST",
-  });
-  if (!res.ok) {
-    throw new Error(`Failed to clear cache: ${res.statusText}`);
-  }
-  return res.json();
-}
-
-export function getDownloadUrl(nodeId: number): string {
-  return `${getApiBase()}/api/files/download/${nodeId}`;
-}
-
-export function getPreviewUrl(nodeId: number): string {
-  return `${getApiBase()}/api/files/download/${nodeId}?inline=true`;
-}
-
-export function getStreamUrl(nodeId: number): string {
-  return `${getApiBase()}/api/files/stream/${nodeId}`;
-}
-
-export function getUploadUrl(): string {
-  return `${getApiBase()}/api/files/upload`;
-}
+function revisionQuery(revision?: number): string { return revision === undefined ? "" : `?revision=${revision}`; }
+export function getDownloadUrl(nodeId: number, revision?: number): string { return mediaUrl(`/api/files/download/${nodeId}${revisionQuery(revision)}`); }
+export function getPreviewUrl(nodeId: number, revision?: number): string { return mediaUrl(`/api/files/download/${nodeId}?inline=true${revision === undefined ? "" : `&revision=${revision}`}`); }
+export function getStreamUrl(nodeId: number, revision?: number): string { return mediaUrl(`/api/files/stream/${nodeId}${revisionQuery(revision)}`); }
+export function getUploadUrl(): string { return `${getApiBase()}/api/files/upload`; }

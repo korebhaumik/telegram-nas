@@ -75,7 +75,7 @@ export default function FileGrid({
 
               {!item.is_directory && !isTrashView && (
                 <a
-                  href={getDownloadUrl(item.id)}
+                  href={getDownloadUrl(item.id, item.revision)}
                   download
                   className="p-1 text-neutral-400 hover:text-emerald-400 hover:bg-white/10 rounded transition-colors"
                   title="Download"

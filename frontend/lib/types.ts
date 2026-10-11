@@ -9,6 +9,8 @@ export interface FileNode {
   is_trash: boolean;
   created_at: string;
   updated_at: string;
+  revision: number;
+  original_path?: string | null;
 }
 
 export interface BreadcrumbItem {
@@ -29,19 +31,26 @@ export interface SearchResponse {
 
 export interface StorageStats {
   total_files: number;
-  total_folders: number;
+  total_directories: number;
+  pending_remote_cleanup: number;
   total_chunks: number;
   total_bytes: number;
 }
 
 export interface CacheStats {
-  cached_chunks: number;
+  cached_chunks_count: number;
   cached_bytes: number;
   max_cache_bytes: number;
+  protected_legacy_chunks?: number;
 }
 
 export interface SystemConfig {
   chunk_size_mb: number;
+  encryption_mode: "aes_256" | "aes_128" | "none";
+  mock_storage: boolean;
+  legacy_oversized_chunks?: number;
+  maintenance_error?: string | null;
+  webdav_url?: string | null;
   webdav_enabled: boolean;
   webdav_port: number;
   webdav_mount_path?: string;

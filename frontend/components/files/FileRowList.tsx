@@ -98,7 +98,7 @@ export default function FileRowList({
 
                 {!item.is_directory && !isTrashView && (
                   <a
-                    href={getDownloadUrl(item.id)}
+                    href={getDownloadUrl(item.id, item.revision)}
                     download
                     className="w-6 h-6 sm:w-7 sm:h-7 shrink-0 flex items-center justify-center text-neutral-400 hover:text-emerald-400 hover:bg-white/10 rounded-lg transition-colors"
                     title="Download"

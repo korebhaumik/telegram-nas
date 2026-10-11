@@ -40,6 +40,8 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
   const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const isMountedRef = useRef(false);
+  const requestRef = useRef<AbortController | null>(null);
+  const queryRef = useRef("");
 
   // Modals state
   const [previewItem, setPreviewItem] = useState<FileNode | null>(null);
@@ -48,7 +50,10 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
   const [isNewFolderOpen, setIsNewFolderOpen] = useState(false);
 
   // Load directory items
-  const loadDirectory = useCallback(async (path: string, isInitial = false) => {
+  const loadDirectory = useCallback(async (path: string, isInitial = false, query = queryRef.current) => {
+    requestRef.current?.abort();
+    const controller = new AbortController();
+    requestRef.current = controller;
     if (isInitial) {
       setInitialLoading(true);
     } else {
@@ -56,18 +61,21 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
     }
     setLoadError(null);
     try {
-      const data = await fetchDirectory(path);
+      const data = query.trim()
+        ? { items: await searchFiles(query.trim(), false, controller.signal), breadcrumbs: undefined }
+        : await fetchDirectory(path, false, controller.signal);
+      if (controller.signal.aborted) return;
       const filtered = (data.items || []).filter((item) => !isMetadataFile(item.name));
       setItems(filtered);
-      setBreadcrumbs(data.breadcrumbs || []);
+      if (data.breadcrumbs) setBreadcrumbs(data.breadcrumbs);
       setLoadError(null);
-    } catch (err: any) {
+    } catch (err: unknown) {
+      if (controller.signal.aborted) return;
       console.error("Failed to load directory:", err);
-      setLoadError(err.message || "Failed to load directory");
+      setLoadError(err instanceof Error ? err.message : "Failed to load directory");
     } finally {
-      if (isInitial) {
+      if (!controller.signal.aborted) {
         setInitialLoading(false);
-      } else {
         setIsNavigating(false);
       }
     }
@@ -82,36 +90,32 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
     }
   }, [currentPath, loadDirectory]);
 
+  useEffect(() => () => requestRef.current?.abort(), []);
+
   useEffect(() => {
     const handleUrlChange = () => {
-      loadDirectory(currentPath, false);
+      queryRef.current = "";
+      setSearchQuery("");
+      setPreviewItem(null);
+      setRenameTarget(null);
+      setDeleteTarget(null);
+      setCurrentPath("/");
+      loadDirectory("/", false, "");
     };
     window.addEventListener("nas_server_url_changed", handleUrlChange);
     return () => window.removeEventListener("nas_server_url_changed", handleUrlChange);
   }, [currentPath, loadDirectory]);
 
   // Handle Search
-  const handleSearchChange = async (query: string) => {
+  const handleSearchChange = (query: string) => {
+    queryRef.current = query;
     setSearchQuery(query);
-    if (!query.trim()) {
-      loadDirectory(currentPath, false);
-      return;
-    }
-    setIsNavigating(true);
-    try {
-      const results = await searchFiles(query.trim());
-      const filtered = (results || []).filter((item) => !isMetadataFile(item.name));
-      setItems(filtered);
-    } catch (err) {
-      console.error("Failed to search:", err);
-    } finally {
-      setIsNavigating(false);
-    }
+    void loadDirectory(currentPath, false, query);
   };
 
   // Upload Manager
-  const handleUploadSuccess = useCallback(() => {
-    loadDirectory(currentPath, false);
+  const handleUploadSuccess = useCallback((uploadedPath: string) => {
+    if (uploadedPath === currentPath) loadDirectory(currentPath, false);
     setStorageRefreshTrigger((prev) => prev + 1);
   }, [currentPath, loadDirectory]);
 
@@ -122,6 +126,7 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
 
   // Navigation
   const handleNavigate = (path: string) => {
+    queryRef.current = "";
     setSearchQuery("");
     if (currentPath === path) {
       loadDirectory(path, false);

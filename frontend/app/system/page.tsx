@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Sidebar from "@/components/layout/Sidebar";
 import { 
   Activity, 
@@ -34,29 +34,38 @@ export default function SystemPage() {
   const [effectiveUrl, setEffectiveUrl] = useState("");
   const [customServerActive, setCustomServerActive] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [statsRevision, setStatsRevision] = useState(0);
+  const request = useRef<AbortController | null>(null);
 
   const loadStats = async () => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
     setLoading(true);
     try {
-      const data = await fetchSystemStats();
-      setStats(data);
+      const data = await fetchSystemStats(controller.signal);
+      if (!controller.signal.aborted) setStats(data);
     } catch (err) {
+      if (controller.signal.aborted) return;
       console.error("Failed to fetch system telemetry:", err);
       setStats(null);
     } finally {
-      setLoading(false);
-      setEffectiveUrl(getEffectiveApiUrl());
-      setCustomServerActive(isCustomServerUrlSet());
+      if (!controller.signal.aborted) {
+        setLoading(false);
+        setEffectiveUrl(getEffectiveApiUrl());
+        setCustomServerActive(isCustomServerUrlSet());
+      }
     }
   };
 
   useEffect(() => {
-    loadStats();
+    let disposed = false;
+    queueMicrotask(() => { if (!disposed) void loadStats(); });
     const handleUrlChange = () => {
       loadStats();
     };
     window.addEventListener("nas_server_url_changed", handleUrlChange);
-    return () => window.removeEventListener("nas_server_url_changed", handleUrlChange);
+    return () => { disposed = true; request.current?.abort(); window.removeEventListener("nas_server_url_changed", handleUrlChange); };
   }, []);
 
   const handleClearCache = async () => {
@@ -64,21 +73,22 @@ export default function SystemPage() {
     setClearingCache(true);
     try {
       await clearCache();
+      setStatsRevision(value => value + 1);
       setCacheClearedSuccess(true);
       setTimeout(() => setCacheClearedSuccess(false), 3000);
       loadStats();
-    } catch (err: any) {
-      alert(err.message || "Failed to clear cache");
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : "Failed to clear cache");
     } finally {
       setClearingCache(false);
     }
   };
 
-  const copyWebDavUrl = () => {
+  const copyWebDavUrl = async () => {
     const url = getFinderMountUrl(stats);
-    navigator.clipboard.writeText(url);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    if (!url) return;
+    try { await navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 2000); }
+    catch { alert("Clipboard unavailable; copy the displayed URL manually."); }
   };
 
   const formatUptime = (seconds: number) => {
@@ -96,7 +106,8 @@ export default function SystemPage() {
 
   return (
     <div className="flex w-full h-screen overflow-hidden bg-[#08090d]">
-      <Sidebar 
+      <Sidebar
+        storageRefreshTrigger={statsRevision}
         mobileOpen={mobileSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
       />
@@ -133,6 +144,13 @@ export default function SystemPage() {
         {/* Content Body */}
         <main className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 sm:py-5">
           <div className="max-w-6xl mx-auto w-full space-y-4 sm:space-y-5">
+            {(stats?.config.mock_storage || (stats?.config.legacy_oversized_chunks ?? 0) > 0 || (stats?.cache.protected_legacy_chunks ?? 0) > 0 || stats?.config.maintenance_error) && (
+              <div role="alert" className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/10 text-sm text-amber-200 space-y-1">
+                {stats?.config.mock_storage && <p>Mock storage: files are stored locally, not in Telegram. Do not use this mode for production.</p>}
+                {((stats?.config.legacy_oversized_chunks ?? 0) > 0 || (stats?.cache.protected_legacy_chunks ?? 0) > 0) && <p>Legacy oversized chunks detected. Preserve the cache and run the offline audit/rechunk tools before cleanup.</p>}
+                {stats?.config.maintenance_error && <p>Background maintenance needs attention: {stats.config.maintenance_error}. Check the engine logs.</p>}
+              </div>
+            )}
             {/* Status Banner */}
           <div className="p-4 sm:p-6 rounded-2xl glass-card flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3 sm:gap-4">
@@ -141,13 +159,13 @@ export default function SystemPage() {
               </div>
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-sm sm:text-base font-semibold text-white">Vault Engine Online</h3>
+                  <h3 className="text-sm sm:text-base font-semibold text-white">{loading ? "Checking vault…" : stats ? "Vault Engine" : "Unable to connect"}</h3>
                   <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 whitespace-nowrap shrink-0">
-                    OPERATIONAL
+                    {stats?.status.toUpperCase() || "OFFLINE"}
                   </span>
                 </div>
                 <p className="text-[11px] sm:text-xs text-neutral-400 mt-0.5">
-                  Telegram-NAS storage daemon running with client-side AES-256-GCM
+                  Storage mode: {stats?.config.encryption_mode || "unknown"}. Encryption runs on your NAS backend.
                 </p>
               </div>
             </div>
@@ -184,7 +202,7 @@ export default function SystemPage() {
                 {stats?.storage.total_chunks ?? 0}
               </div>
               <p className="text-[11px] text-neutral-500">
-                {stats?.config.chunk_size_mb ?? 30} MB max per chunk
+                {stats?.config.chunk_size_mb ?? 19} MB max per chunk
               </p>
             </div>
 
@@ -198,7 +216,7 @@ export default function SystemPage() {
                 {stats?.storage.total_files ?? 0}
               </div>
               <p className="text-[11px] text-neutral-500">
-                In {stats?.storage.total_folders ?? 0} folders
+                In {stats?.storage.total_directories ?? 0} folders
               </p>
             </div>
 
@@ -212,7 +230,7 @@ export default function SystemPage() {
                 {stats ? formatBytes(stats.cache.cached_bytes) : "0 B"}
               </div>
               <p className="text-[11px] text-neutral-500">
-                {stats?.cache.cached_chunks ?? 0} chunks in cache
+                {stats?.cache.cached_chunks_count ?? 0} chunks in cache
               </p>
             </div>
           </div>
@@ -261,7 +279,7 @@ export default function SystemPage() {
                 <div className="flex justify-between text-neutral-400">
                   <span>Cached Chunks:</span>
                   <span className="text-neutral-200 font-mono font-medium">
-                    {stats?.cache.cached_chunks ?? 0}
+                    {stats?.cache.cached_chunks_count ?? 0}
                   </span>
                 </div>
               </div>
@@ -297,7 +315,7 @@ export default function SystemPage() {
                   <span>Status:</span>
                   <span className="flex items-center gap-1.5 text-emerald-400 font-medium">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                    Ready to mount
+                    {finderMountUrl ? "Enabled" : "Disabled / loopback-only / unavailable"}
                   </span>
                 </div>
               </div>
@@ -365,10 +383,9 @@ export default function SystemPage() {
               <Lock className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
             <div>
-              <h4 className="text-sm font-semibold text-white">Zero-Knowledge Guarantee</h4>
+              <h4 className="text-sm font-semibold text-white">Encryption and recovery</h4>
               <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
-                All data is encrypted client-side with AES-256-GCM using unique per-file keys wrapped with PBKDF2-HMAC-SHA256. 
-                Telegram servers only receive randomized, opaque binary chunks. Without your master password, no data can be decrypted.
+                Your backend receives plaintext files and holds the vault key. With encryption enabled, Telegram receives opaque chunks with randomized names. Use HTTPS remotely and keep a verified recovery manifest. Bot attachments already exist on Telegram before NAS encryption.
               </p>
             </div>
           </div>

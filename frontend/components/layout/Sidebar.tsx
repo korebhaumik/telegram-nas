@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { 
@@ -43,11 +43,16 @@ export default function Sidebar({
   const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
   const [customServerActive, setCustomServerActive] = useState(false);
   const [effectiveUrl, setEffectiveUrl] = useState("");
+  const request = useRef<AbortController | null>(null);
 
-  const loadStats = () => {
-    fetchSystemStats()
-      .then(setStats)
+  const loadStats = async () => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    fetchSystemStats(controller.signal)
+      .then(data => { if (!controller.signal.aborted) setStats(data); })
       .catch((err) => {
+        if (controller.signal.aborted) return;
         console.error("Failed to load stats in sidebar:", err);
         setStats(null);
       });
@@ -56,19 +61,20 @@ export default function Sidebar({
   };
 
   useEffect(() => {
-    loadStats();
+    let disposed = false;
+    queueMicrotask(() => { if (!disposed) void loadStats(); });
     const handleUrlChange = () => {
       loadStats();
     };
     window.addEventListener("nas_server_url_changed", handleUrlChange);
-    return () => window.removeEventListener("nas_server_url_changed", handleUrlChange);
+    return () => { disposed = true; request.current?.abort(); window.removeEventListener("nas_server_url_changed", handleUrlChange); };
   }, [storageRefreshTrigger]);
 
-  const copyWebDavUrl = () => {
+  const copyWebDavUrl = async () => {
     const url = getFinderMountUrl(stats);
-    navigator.clipboard.writeText(url);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    if (!url) return;
+    try { await navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 2000); }
+    catch { alert("Clipboard unavailable; copy the displayed URL manually."); }
   };
 
   const handleLinkClick = (path?: string) => {
@@ -113,7 +119,7 @@ export default function Sidebar({
                 <div className="flex items-center gap-1.5 mt-0.5">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
                   <span className="text-[10px] text-neutral-400 font-medium tracking-wide uppercase">
-                    AES-256 Encrypted
+                    {stats ? `${stats.config.encryption_mode} · ${stats.status}` : "Disconnected"}
                   </span>
                 </div>
               </div>

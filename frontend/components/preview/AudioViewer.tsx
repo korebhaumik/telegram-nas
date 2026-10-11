@@ -52,15 +52,19 @@ export default function AudioViewer({ item, streamUrl, onError }: AudioViewerPro
 
   const ext = item.name.split(".").pop()?.toUpperCase() || "AUDIO";
 
-  // Handle Autoplay safely
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
-
     audio.playbackRate = playbackRate;
     audio.loop = isLooping;
     audio.volume = volume;
+    audio.muted = isMuted;
+  }, [playbackRate, isLooping, volume, isMuted]);
 
+  // Autoplay only when the source changes, not on volume/control changes.
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
     const playPromise = audio.play();
     if (playPromise !== undefined) {
       playPromise
@@ -70,6 +74,7 @@ export default function AudioViewer({ item, streamUrl, onError }: AudioViewerPro
           setIsPlaying(false);
         });
     }
+    return () => audio.pause();
   }, [streamUrl]);
 
   const togglePlay = () => {
@@ -196,7 +201,7 @@ export default function AudioViewer({ item, streamUrl, onError }: AudioViewerPro
           if (!isLooping) setIsPlaying(false);
         }}
         onError={() => {
-          const msg = "Audio playback failed: Could not decrypt audio stream.";
+          const msg = "Audio unavailable: the file may have changed, the server may be unavailable, or the codec may be unsupported.";
           setLoadError(msg);
           onError?.(msg);
         }}
@@ -295,8 +300,9 @@ export default function AudioViewer({ item, streamUrl, onError }: AudioViewerPro
               step={0.1}
               value={currentDisplayTime}
               onChange={handleScrubChange}
-              onMouseUp={(e) => handleScrubCommit(parseFloat(e.currentTarget.value))}
-              onTouchEnd={(e) => handleScrubCommit(parseFloat(e.currentTarget.value))}
+              onPointerUp={(e) => handleScrubCommit(parseFloat(e.currentTarget.value))}
+              onPointerCancel={(e) => handleScrubCommit(parseFloat(e.currentTarget.value))}
+              onKeyUp={(e) => { if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown", "Enter"].includes(e.key)) handleScrubCommit(parseFloat(e.currentTarget.value)); }}
               className="w-full h-1.5 rounded-lg appearance-none cursor-pointer bg-white/10 accent-cyan-400 focus:outline-hidden group-hover:h-2 transition-all"
               style={{
                 background: `linear-gradient(to right, rgb(6, 182, 212) 0%, rgb(6, 182, 212) ${progressPercent}%, rgba(255,255,255,0.1) ${progressPercent}%, rgba(255,255,255,0.1) 100%)`

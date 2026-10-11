@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo } from "react";
 import { marked } from "marked";
+import DOMPurify from "dompurify";
 import { Copy, Check, Eye, Code, BookOpen } from "lucide-react";
 
 interface MarkdownViewerProps {
@@ -15,7 +16,8 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
   // Configure marked for GFM
   const renderedHtml = useMemo(() => {
     try {
-      return marked.parse(content, { gfm: true, breaks: true }) as string;
+      const html = marked.parse(content, { gfm: true, breaks: true, async: false }) as string;
+      return DOMPurify.sanitize(html, { USE_PROFILES: { html: true }, FORBID_TAGS: ["img", "iframe", "form", "style"], FORBID_ATTR: ["style", "target"] });
     } catch {
       return `<p class="text-rose-400">Failed to parse Markdown document.</p>`;
     }
@@ -29,10 +31,9 @@ export default function MarkdownViewer({ content }: MarkdownViewerProps) {
     return { lines, words, chars };
   }, [content]);
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(content);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopy = async () => {
+    try { await navigator.clipboard.writeText(content); setCopied(true); setTimeout(() => setCopied(false), 2000); }
+    catch { alert("Clipboard unavailable; select and copy the text manually."); }
   };
 
   return (

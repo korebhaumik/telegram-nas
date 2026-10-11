@@ -1,12 +1,12 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import Sidebar from "@/components/layout/Sidebar";
 import Header from "@/components/layout/Header";
 import FileGrid from "@/components/files/FileGrid";
 import FileRowList from "@/components/files/FileRowList";
 import { DeleteConfirmModal } from "@/components/modals/ActionModals";
-import { fetchDirectory, searchFiles, deleteNode, restoreNode } from "@/lib/api";
+import { fetchDirectory, fetchTrashDirectory, searchFiles, deleteNode, restoreNode } from "@/lib/api";
 import { FileNode } from "@/lib/types";
 import { isMetadataFile } from "@/lib/utils";
 import { Loader2 } from "lucide-react";
@@ -14,123 +14,71 @@ import { Loader2 } from "lucide-react";
 export default function TrashPage() {
   const [items, setItems] = useState<FileNode[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [folders, setFolders] = useState<FileNode[]>([]);
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
-  const [deleteTarget, setDeleteTarget] = useState<{ item: FileNode; permanent: boolean } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<FileNode | null>(null);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const request = useRef<AbortController | null>(null);
 
-  const loadTrash = useCallback(async () => {
+  const load = useCallback(async () => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
     setLoading(true);
+    setError(null);
     try {
-      const data = await fetchDirectory("/", true);
-      const filtered = (data.items || []).filter((item) => !isMetadataFile(item.name));
-      setItems(filtered);
-    } catch (err) {
-      console.error("Failed to load trash items:", err);
+      const nodes = searchQuery.trim() ? await searchFiles(searchQuery, true, controller.signal)
+        : folders.length ? (await fetchTrashDirectory(folders[folders.length-1].id, controller.signal)).items
+        : (await fetchDirectory("/", true, controller.signal)).items;
+      if (!controller.signal.aborted) setItems(nodes.filter(n => !isMetadataFile(n.name)));
+    } catch (exc) {
+      if (!controller.signal.aborted) setError(exc instanceof Error ? exc.message : "Failed to load trash");
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
-  }, []);
+  }, [folders, searchQuery]);
 
   useEffect(() => {
-    loadTrash();
-    const handleUrlChange = () => {
-      loadTrash();
-    };
-    window.addEventListener("nas_server_url_changed", handleUrlChange);
-    return () => window.removeEventListener("nas_server_url_changed", handleUrlChange);
-  }, [loadTrash]);
+    let disposed = false;
+    queueMicrotask(() => { if (!disposed) void load(); });
+    return () => { disposed = true; request.current?.abort(); };
+  }, [load, revision]);
+  useEffect(() => {
+    const reset = () => { setFolders([]); setSearchQuery(""); setDeleteTarget(null); setRevision(r => r+1); };
+    window.addEventListener("nas_server_url_changed", reset);
+    return () => window.removeEventListener("nas_server_url_changed", reset);
+  }, []);
 
-  const handleSearchChange = async (query: string) => {
-    setSearchQuery(query);
-    if (!query.trim()) {
-      loadTrash();
-      return;
-    }
-    setLoading(true);
-    try {
-      const results = await searchFiles(query.trim(), true);
-      const filtered = (results || []).filter((item) => !isMetadataFile(item.name));
-      setItems(filtered);
-    } catch (err) {
-      console.error("Failed to search trash:", err);
-    } finally {
-      setLoading(false);
-    }
+  const restore = async (item: FileNode) => {
+    try { await restoreNode(item.id); setRevision(r => r+1); }
+    catch (exc) { alert(exc instanceof Error ? exc.message : "Restore failed"); }
   };
-
-  const handleRestore = async (item: FileNode) => {
-    try {
-      await restoreNode(item.id);
-      loadTrash();
-    } catch (err: any) {
-      alert(err.message || "Failed to restore file");
-    }
-  };
-
-  const handleDeletePermanent = async (item: FileNode) => {
-    await deleteNode(item.id, true);
-    loadTrash();
+  const props = {
+    items, isTrashView: true,
+    onItemClick: (item: FileNode) => { if (item.is_directory) { setSearchQuery(""); setFolders(prev => [...prev, item]); } },
+    onPreview: () => {}, onRename: () => {},
+    onDelete: (item: FileNode) => setDeleteTarget(item), onRestore: restore,
   };
 
   return (
     <div className="flex w-full h-screen overflow-hidden bg-[#08090d]">
-      <Sidebar
-        mobileOpen={mobileSidebarOpen}
-        onCloseMobile={() => setMobileSidebarOpen(false)}
-      />
-
+      <Sidebar storageRefreshTrigger={revision} mobileOpen={mobileSidebarOpen} onCloseMobile={() => setMobileSidebarOpen(false)} />
       <div className="flex-1 flex flex-col h-screen overflow-hidden">
-        <Header
-          breadcrumbs={[]}
-          onNavigate={() => {}}
-          searchQuery={searchQuery}
-          onSearchChange={handleSearchChange}
-          viewMode={viewMode}
-          onViewModeChange={setViewMode}
-          onOpenNewFolderModal={() => {}}
-          onFilesSelected={() => {}}
-          isTrashView={true}
-          onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
-        />
-
-        <main className="flex-1 overflow-y-auto relative">
-          {loading ? (
-            <div className="flex flex-col items-center justify-center h-full min-h-[300px]">
-              <Loader2 className="w-8 h-8 text-rose-400 animate-spin mb-3" />
-              <p className="text-xs text-neutral-500 font-medium">Scanning Trash Bin...</p>
-            </div>
-          ) : viewMode === "grid" ? (
-            <FileGrid
-              items={items}
-              isTrashView={true}
-              onItemClick={() => {}}
-              onPreview={() => {}}
-              onRename={() => {}}
-              onDelete={(item) => setDeleteTarget({ item, permanent: true })}
-              onRestore={handleRestore}
-            />
-          ) : (
-            <FileRowList
-              items={items}
-              isTrashView={true}
-              onItemClick={() => {}}
-              onPreview={() => {}}
-              onRename={() => {}}
-              onDelete={(item) => setDeleteTarget({ item, permanent: true })}
-              onRestore={handleRestore}
-            />
-          )}
+        <Header breadcrumbs={[{ id: 0, name: "Trash", path: "/" }, ...folders.map(n => ({ id: n.id, name: n.name, path: n.path }))]}
+          onNavigate={path => { setSearchQuery(""); setFolders(prev => path === "/" ? [] : prev.slice(0, prev.findIndex(n => n.path === path)+1)); }}
+          searchQuery={searchQuery} onSearchChange={setSearchQuery} viewMode={viewMode} onViewModeChange={setViewMode}
+          onOpenNewFolderModal={() => {}} onFilesSelected={() => {}} isTrashView onOpenMobileSidebar={() => setMobileSidebarOpen(true)} />
+        <main className="flex-1 overflow-y-auto">
+          {loading ? <div className="p-12 flex justify-center"><Loader2 className="animate-spin" /></div>
+            : error ? <div className="p-8 text-rose-300">{error}<button className="ml-4" onClick={() => void load()}>Retry</button></div>
+            : viewMode === "grid" ? <FileGrid {...props} /> : <FileRowList {...props} />}
         </main>
       </div>
-
-      <DeleteConfirmModal
-        isOpen={!!deleteTarget}
-        item={deleteTarget?.item || null}
-        permanent={true}
-        onClose={() => setDeleteTarget(null)}
-        onConfirm={handleDeletePermanent}
-      />
+      <DeleteConfirmModal isOpen={!!deleteTarget} item={deleteTarget} permanent onClose={() => setDeleteTarget(null)}
+        onConfirm={async item => { await deleteNode(item.id, true); setRevision(r => r+1); }} />
     </div>
   );
 }

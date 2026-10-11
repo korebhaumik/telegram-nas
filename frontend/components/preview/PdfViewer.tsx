@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
+import { apiFetch } from "@/lib/api";
+import type { PDFDocumentProxy, PDFDocumentLoadingTask, RenderTask } from "pdfjs-dist";
 import { 
   ChevronLeft, 
   ChevronRight, 
@@ -20,13 +22,14 @@ interface PdfViewerProps {
 }
 
 export default function PdfViewer({ src, downloadUrl, filename }: PdfViewerProps) {
-  const [pdfDoc, setPdfDoc] = useState<any>(null);
+  const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [numPages, setNumPages] = useState(0);
   const [zoom, setZoom] = useState(1.0);
   const [loading, setLoading] = useState(true);
   const [pageRendering, setPageRendering] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [viewportWidth, setViewportWidth] = useState(800);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -34,6 +37,9 @@ export default function PdfViewer({ src, downloadUrl, filename }: PdfViewerProps
   // Load PDF Document in background using PDF.js
   useEffect(() => {
     let isCancelled = false;
+    const controller = new AbortController();
+    let loadingTask: PDFDocumentLoadingTask | null = null;
+    let loadedDoc: PDFDocumentProxy | null = null;
 
     async function loadPdf() {
       try {
@@ -45,14 +51,18 @@ export default function PdfViewer({ src, downloadUrl, filename }: PdfViewerProps
         const pdfjs = await import("pdfjs-dist");
         pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.js";
 
-        const response = await fetch(src);
+        if (isCancelled) return;
+        const response = await apiFetch(src, { signal: controller.signal });
         if (!response.ok) {
           throw new Error(`Failed to load PDF stream (HTTP ${response.status})`);
         }
         const arrayBuffer = await response.arrayBuffer();
 
-        const loadingTask = pdfjs.getDocument({ data: arrayBuffer });
+        if (isCancelled) return;
+        loadingTask = pdfjs.getDocument({ data: arrayBuffer, isEvalSupported: false });
         const doc = await loadingTask.promise;
+        loadedDoc = doc;
+        if (isCancelled) { await doc.destroy(); return; }
 
         if (!isCancelled) {
           setPdfDoc(doc);
@@ -60,10 +70,10 @@ export default function PdfViewer({ src, downloadUrl, filename }: PdfViewerProps
           setCurrentPage(1);
           setLoading(false);
         }
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (!isCancelled) {
           console.error("PDF.js loading error:", err);
-          setError(err.message || "Could not parse or render PDF document.");
+          setError(err instanceof Error ? err.message : "Could not parse or render PDF document.");
           setLoading(false);
         }
       }
@@ -73,23 +83,34 @@ export default function PdfViewer({ src, downloadUrl, filename }: PdfViewerProps
 
     return () => {
       isCancelled = true;
+      controller.abort();
+      void (loadedDoc ? loadedDoc.destroy() : loadingTask?.destroy());
     };
   }, [src]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const observer = new ResizeObserver(() => setViewportWidth(Math.max(1, container.clientWidth - 48)));
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [loading]);
 
   // Render current page onto HTML5 Canvas
   useEffect(() => {
     if (!pdfDoc) return;
-    let renderTask: any = null;
+    let renderTask: RenderTask | null = null;
+    let cancelled = false;
 
     async function renderPage() {
       try {
         setPageRendering(true);
-        const page = await pdfDoc.getPage(currentPage);
+        const page = await pdfDoc!.getPage(currentPage);
+        if (cancelled) return;
         const canvas = canvasRef.current;
         if (!canvas) return;
 
-        const container = containerRef.current;
-        const containerWidth = container ? container.clientWidth - 48 : 800;
+        const containerWidth = viewportWidth;
 
         // Calculate responsive scale
         const unscaledViewport = page.getViewport({ scale: 1 });
@@ -115,23 +136,24 @@ export default function PdfViewer({ src, downloadUrl, filename }: PdfViewerProps
         });
 
         await renderTask.promise;
-        setPageRendering(false);
-      } catch (err: any) {
-        if (err?.name !== "RenderingCancelledException") {
+        if (!cancelled) setPageRendering(false);
+      } catch (err: unknown) {
+        if (!(err instanceof Error && err.name === "RenderingCancelledException")) {
           console.error("PDF page render error:", err);
         }
-        setPageRendering(false);
+        if (!cancelled) { setPageRendering(false); setError(err instanceof Error ? err.message : "PDF rendering failed"); }
       }
     }
 
     renderPage();
 
     return () => {
+      cancelled = true;
       if (renderTask) {
         renderTask.cancel();
       }
     };
-  }, [pdfDoc, currentPage, zoom]);
+  }, [pdfDoc, currentPage, zoom, viewportWidth]);
 
   const handlePrevPage = () => {
     setCurrentPage((prev) => Math.max(prev - 1, 1));
@@ -269,7 +291,7 @@ export default function PdfViewer({ src, downloadUrl, filename }: PdfViewerProps
           </div>
         ) : (
           <div className="relative shadow-2xl rounded-lg overflow-hidden bg-white">
-            <canvas ref={canvasRef} className="block" />
+            <canvas ref={canvasRef} className="block" aria-label={`${filename}, page ${currentPage}`} />
             {pageRendering && (
               <div className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/60 backdrop-blur-sm text-cyan-400">
                 <Loader2 className="w-4 h-4 animate-spin" />

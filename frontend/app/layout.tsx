@@ -14,7 +14,9 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "Telegram-NAS | Encrypted Cloud Storage",
-  description: "Zero-Knowledge Encrypted Cloud Storage & WebNAS backed by Telegram",
+  description: "Backend-managed encrypted storage backed by Telegram",
+  referrer: "no-referrer",
+  robots: { index: false, follow: false },
   icons: {
     icon: [
       { url: "/icon.svg", type: "image/svg+xml" },

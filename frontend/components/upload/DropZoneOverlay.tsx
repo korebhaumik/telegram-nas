@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Lock, ShieldCheck, UploadCloud } from "lucide-react";
+import { Lock, ShieldCheck } from "lucide-react";
 
 interface DropZoneOverlayProps {
   onFilesDropped: (files: File[]) => void;
@@ -9,10 +9,11 @@ interface DropZoneOverlayProps {
 
 export default function DropZoneOverlay({ onFilesDropped }: DropZoneOverlayProps) {
   const [isDragging, setIsDragging] = useState(false);
-  const [dragCounter, setDragCounter] = useState(0);
+  const [, setDragCounter] = useState(0);
 
   useEffect(() => {
     const handleDragEnter = (e: DragEvent) => {
+      if (!e.dataTransfer?.types.includes("Files")) return;
       e.preventDefault();
       setDragCounter((prev) => prev + 1);
       setIsDragging(true);
@@ -70,12 +71,12 @@ export default function DropZoneOverlay({ onFilesDropped }: DropZoneOverlayProps
           Drop to Encrypt & Store
         </h2>
         <p className="text-xs text-neutral-400 leading-relaxed max-w-xs">
-          Files will be split into encrypted chunks locally with <span className="text-cyan-400 font-medium">AES-256-GCM</span> before uploading to Telegram.
+          Files are sent to your NAS backend, which applies the configured storage encryption before uploading to Telegram. Use HTTPS for remote connections.
         </p>
 
         <div className="mt-6 flex items-center gap-2 px-3 py-1.5 rounded-full bg-cyan-500/10 border border-cyan-500/20 text-[11px] text-cyan-300">
           <ShieldCheck className="w-3.5 h-3.5" />
-          <span>Zero-Knowledge Architecture</span>
+          <span>Backend-managed encrypted storage</span>
         </div>
       </div>
     </div>

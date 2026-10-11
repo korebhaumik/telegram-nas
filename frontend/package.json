@@ -7,11 +7,14 @@
     "build": "next build",
     "build:export": "NEXT_EXPORT=true next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "bun test tests",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@types/marked": "^6.0.0",
     "clsx": "^2.1.1",
+    "dompurify": "^3.4.16",
     "lucide-react": "^1.45.0",
     "marked": "^18.0.13",
     "next": "16.3.5",
@@ -22,11 +25,14 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
+    "@types/bun": "^1.4.2",
+    "@types/jsdom": "^30.0.0",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.3.5",
+    "jsdom": "^30.1.2",
     "tailwindcss": "^4",
     "typescript": "^5"
   },

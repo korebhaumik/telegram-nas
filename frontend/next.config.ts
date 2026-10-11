@@ -6,15 +6,11 @@ const backendUrl = (process.env.BACKEND_URL || process.env.NEXT_PUBLIC_API_URL |
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   output: isExport ? "export" : undefined,
-  async rewrites() {
-    if (isExport) return [];
-    return [
-      {
-        source: "/api/:path*",
-        destination: `${backendUrl}/api/:path*`,
-      },
-    ];
-  },
 };
+
+// Static exports cannot proxy API requests; the backend serves the export directly.
+if (!isExport) nextConfig.rewrites = async () => [
+  { source: "/api/:path*", destination: `${backendUrl}/api/:path*` },
+];
 
 export default nextConfig;

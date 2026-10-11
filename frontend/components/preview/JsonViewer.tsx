@@ -18,9 +18,10 @@ interface JsonViewerProps {
   content: string;
 }
 
+type JsonValue = null | string | number | boolean | JsonValue[] | { [key: string]: JsonValue };
 interface JsonNodeProps {
   name?: string;
-  value: any;
+  value: JsonValue;
   isLast?: boolean;
   defaultExpanded?: boolean;
   forceExpandAll?: boolean | null;
@@ -33,12 +34,12 @@ function JsonNode({ name, value, isLast = true, forceExpandAll = null }: JsonNod
 
   const [expanded, setExpanded] = useState(true);
 
-  // Sync with global Expand/Collapse All commands
-  React.useEffect(() => {
-    if (forceExpandAll !== null) {
-      setExpanded(forceExpandAll);
-    }
-  }, [forceExpandAll]);
+  // Adjust local state when a new global command arrives.
+  const [lastCommand, setLastCommand] = useState(forceExpandAll);
+  if (forceExpandAll !== lastCommand) {
+    setLastCommand(forceExpandAll);
+    if (forceExpandAll !== null) setExpanded(forceExpandAll);
+  }
 
   if (!isContainer) {
     let valueElement: React.ReactNode;
@@ -106,7 +107,7 @@ function JsonNode({ name, value, isLast = true, forceExpandAll = null }: JsonNod
         <>
           <div className="pl-4 border-l border-white/5 ml-2.5 my-0.5 space-y-0.5">
             {isArray ? (
-              value.map((item: any, idx: number) => (
+              value.map((item: JsonValue, idx: number) => (
                 <JsonNode
                   key={idx}
                   value={item}
@@ -146,15 +147,14 @@ export default function JsonViewer({ content }: JsonViewerProps) {
       const parsed = JSON.parse(content);
       const pretty = JSON.stringify(parsed, null, 2);
       return { ok: true, data: parsed, pretty, error: null };
-    } catch (err: any) {
-      return { ok: false, data: null, pretty: content, error: err.message || "Invalid JSON syntax" };
+    } catch (err: unknown) {
+      return { ok: false, data: null, pretty: content, error: err instanceof Error ? err.message : "Invalid JSON syntax" };
     }
   }, [content]);
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(parseResult.pretty);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopy = async () => {
+    try { await navigator.clipboard.writeText(parseResult.pretty); setCopied(true); setTimeout(() => setCopied(false), 2000); }
+    catch { alert("Clipboard unavailable; select and copy the text manually."); }
   };
 
   const handleExpandAll = () => {

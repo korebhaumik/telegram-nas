@@ -15,10 +15,9 @@ export default function TextViewer({ content, filename }: TextViewerProps) {
   const lines = useMemo(() => content.split("\n"), [content]);
   const ext = filename.split(".").pop()?.toUpperCase() || "TXT";
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(content);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopy = async () => {
+    try { await navigator.clipboard.writeText(content); setCopied(true); setTimeout(() => setCopied(false), 2000); }
+    catch { alert("Clipboard unavailable; select and copy the text manually."); }
   };
 
   return (

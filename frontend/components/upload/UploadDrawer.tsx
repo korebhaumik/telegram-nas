@@ -7,8 +7,7 @@ import {
   X, 
   UploadCloud, 
   CheckCircle2, 
-  AlertCircle,
-  ShieldAlert
+  AlertCircle
 } from "lucide-react";
 import { UploadTask } from "@/lib/types";
 import { formatBytes } from "@/lib/utils";
@@ -114,10 +113,10 @@ export default function UploadDrawer({
                   {task.status === "failed" && <AlertCircle className="w-3 h-3 text-rose-400" />}
                   {task.status === "uploading" && <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></span>}
                   {task.status === "completed"
-                    ? "Stored & Encrypted on Telegram"
+                    ? "Stored successfully"
                     : task.status === "failed"
                     ? (task.error || "Upload failed")
-                    : "AES-256 Encrypting & Uploading..."}
+                    : task.status === "queued" ? "Queued" : "Uploading to NAS backend..."}
                 </span>
                 <span>{formatBytes(task.size)}</span>
               </div>

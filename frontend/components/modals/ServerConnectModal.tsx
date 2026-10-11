@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { 
   Server, 
@@ -20,7 +20,6 @@ import {
 import { 
   getCustomServerUrl, 
   setCustomServerUrl, 
-  clearCustomServerUrl, 
   testServerConnection,
   ConnectionTestResult,
   getEffectiveApiUrl,
@@ -35,67 +34,55 @@ interface ServerConnectModalProps {
   onConnected?: () => void;
 }
 
-export default function ServerConnectModal({ isOpen, onClose, onConnected }: ServerConnectModalProps) {
-  const [mounted, setMounted] = useState(false);
-  const [url, setUrl] = useState("");
+const subscribe = () => () => {};
+export default function ServerConnectModal(props: ServerConnectModalProps) {
+  const mounted = useSyncExternalStore(subscribe, () => true, () => false);
+  return props.isOpen && mounted ? <ServerConnectForm {...props} /> : null;
+}
+
+function ServerConnectForm({ onClose, onConnected }: ServerConnectModalProps) {
+  const [url, setUrl] = useState(getCustomServerUrl);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [username, setUsername] = useState("admin");
+  const [password, setPassword] = useState("");
+  const testId = useRef(0);
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  useEffect(() => {
-    if (isOpen) {
-      setUrl(getCustomServerUrl());
-      setTestResult(null);
-      setSavedSuccess(false);
-    }
-  }, [isOpen]);
-
-  if (!isOpen || !mounted) return null;
+  useEffect(() => () => { testId.current += 1; }, []);
 
   const handleTest = async () => {
+    const id = ++testId.current;
     setTesting(true);
     setTestResult(null);
-    try {
-      const result = await testServerConnection(url.trim() || undefined);
-      setTestResult(result);
-    } finally {
-      setTesting(false);
-    }
+    const result = await testServerConnection(url.trim(), username, password);
+    if (id === testId.current) { setTestResult(result); setTesting(false); }
   };
 
+  const connect = async (target: string) => {
+    const id = ++testId.current;
+    setTesting(true);
+    const result = await testServerConnection(target, username, password);
+    if (id !== testId.current) return;
+    setTesting(false);
+    setTestResult(result);
+    if (!result.ok) return;
+    setCustomServerUrl(target);
+    setSavedSuccess(true);
+    setPassword("");
+    onConnected?.();
+    onClose();
+  };
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = url.trim();
-    if (clean) {
-      setCustomServerUrl(clean);
-    } else {
-      clearCustomServerUrl();
-    }
-    setSavedSuccess(true);
-    setTimeout(() => {
-      setSavedSuccess(false);
-      onConnected?.();
-      onClose();
-    }, 600);
+    void connect(url.trim());
   };
 
-  const handleResetDefault = () => {
-    clearCustomServerUrl();
-    setUrl("");
-    setTestResult(null);
-    setSavedSuccess(true);
-    setTimeout(() => {
-      setSavedSuccess(false);
-      onConnected?.();
-      onClose();
-    }, 600);
-  };
+  const handleResetDefault = () => { void connect(""); };
 
   const setPreset = (presetUrl: string) => {
+    testId.current += 1;
+    setTesting(false);
     setUrl(presetUrl);
     setTestResult(null);
   };
@@ -178,6 +165,8 @@ export default function ServerConnectModal({ isOpen, onClose, onConnected }: Ser
                   type="text"
                   value={url}
                   onChange={(e) => {
+                    testId.current += 1;
+                    setTesting(false);
                     setUrl(e.target.value);
                     setTestResult(null);
                   }}
@@ -232,6 +221,12 @@ export default function ServerConnectModal({ isOpen, onClose, onConnected }: Ser
                 Same-Origin (/api)
               </button>
             </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 text-xs">
+            <label>Web username<input autoComplete="username" value={username} onChange={e => { setUsername(e.target.value); testId.current += 1; setTesting(false); }} className="w-full p-2 mt-1 rounded bg-neutral-900" /></label>
+            <label>Web password<input type="password" autoComplete="current-password" value={password} onChange={e => { setPassword(e.target.value); testId.current += 1; setTesting(false); }} className="w-full p-2 mt-1 rounded bg-neutral-900" /></label>
+            <p className="col-span-2 text-neutral-400">Credentials are exchanged for a session token kept only in this tab. Remote connections require HTTPS.</p>
           </div>
 
           {/* Test Connection Results Card */}
@@ -322,7 +317,7 @@ export default function ServerConnectModal({ isOpen, onClose, onConnected }: Ser
               </button>
               <button
                 type="submit"
-                disabled={savedSuccess}
+                disabled={savedSuccess || testing}
                 className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-5 py-2 rounded-xl text-xs font-medium text-black bg-gradient-to-r from-cyan-400 to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 disabled:opacity-50 transition-all shadow-[0_0_15px_rgba(6,182,212,0.3)] font-semibold"
               >
                 {savedSuccess ? (

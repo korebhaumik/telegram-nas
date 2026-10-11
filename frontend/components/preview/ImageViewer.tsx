@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useRef } from "react";
-import { ZoomIn, ZoomOut, RotateCw, Maximize2, RefreshCcw } from "lucide-react";
+import { ZoomIn, ZoomOut, RotateCw, RefreshCcw } from "lucide-react";
 
 interface ImageViewerProps {
   src: string;
