@@ -8,7 +8,6 @@ import {
   Inbox, 
   Trash2, 
   Activity, 
-  ShieldCheck, 
   HardDrive, 
   Copy, 
   Check, 
@@ -21,6 +20,7 @@ import { formatBytes } from "@/lib/utils";
 import { fetchSystemStats, getEffectiveApiUrl, isCustomServerUrlSet, getFinderMountUrl, isLocalUrl } from "@/lib/api";
 import { SystemStatsResponse } from "@/lib/types";
 import ServerConnectModal from "@/components/modals/ServerConnectModal";
+import LogoMark from "./LogoMark";
 
 interface SidebarProps {
   currentPath?: string;
@@ -70,6 +70,14 @@ export default function Sidebar({
     return () => { disposed = true; request.current?.abort(); window.removeEventListener("nas_server_url_changed", handleUrlChange); };
   }, [storageRefreshTrigger]);
 
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const previous = document.activeElement as HTMLElement | null;
+    const dismiss = (event: KeyboardEvent) => { if (event.key === "Escape") onCloseMobile?.(); };
+    document.addEventListener("keydown", dismiss);
+    return () => { document.removeEventListener("keydown", dismiss); previous?.focus(); };
+  }, [mobileOpen, onCloseMobile]);
+
   const copyWebDavUrl = async () => {
     const url = getFinderMountUrl(stats);
     if (!url) return;
@@ -102,22 +110,22 @@ export default function Sidebar({
         />
       )}
 
-      <aside className={`fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] md:relative md:w-64 h-screen flex flex-col justify-between p-4 glass-panel border-r border-white/5 select-none transition-transform duration-300 ease-in-out bg-[#0c0d14]/95 md:bg-transparent ${
-        mobileOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full md:translate-x-0"
+      <aside aria-label="Main navigation" className={`vault-sidebar fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] md:relative md:w-64 flex flex-col justify-between p-4 glass-panel border-r border-white/5 select-none transition-transform duration-300 ease-in-out bg-[#0c0d14]/95 md:bg-transparent ${
+        mobileOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full invisible md:visible md:translate-x-0"
       }`}>
         {/* Brand Header */}
         <div>
           <div className="flex items-center justify-between px-2 py-3 mb-6">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-cyan-500/20 via-emerald-500/20 to-indigo-500/20 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shadow-[0_0_20px_rgba(6,182,212,0.2)]">
-                <ShieldCheck className="w-5 h-5" />
+                <LogoMark className="w-8 h-8" />
               </div>
               <div>
                 <h1 className="font-semibold tracking-tight text-white flex items-center gap-1.5 text-base">
                   Telegram<span className="text-cyan-400">NAS</span>
                 </h1>
                 <div className="flex items-center gap-1.5 mt-0.5">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                  <span className={`w-1.5 h-1.5 rounded-full ${stats ? "bg-emerald-400" : "bg-neutral-500"}`}></span>
                   <span className="text-[10px] text-neutral-400 font-medium tracking-wide uppercase">
                     {stats ? `${stats.config.encryption_mode} · ${stats.status}` : "Disconnected"}
                   </span>
@@ -135,6 +143,7 @@ export default function Sidebar({
             </button>
           </div>
 
+          <p className="sidebar-caption">WORKSPACE</p>
           {/* Navigation Items */}
           <nav className="space-y-1">
             <Link
@@ -205,12 +214,7 @@ export default function Sidebar({
             </span>
           </div>
 
-          <div className="w-full bg-neutral-800/80 rounded-full h-1.5 overflow-hidden">
-            <div 
-              className="bg-gradient-to-r from-cyan-400 to-emerald-400 h-1.5 rounded-full transition-all duration-500 shadow-[0_0_8px_rgba(6,182,212,0.4)]"
-              style={{ width: `${Math.min(100, Math.max(8, totalFiles > 0 ? 35 : 5))}%` }}
-            />
-          </div>
+          <p className="text-[10px] text-neutral-500">Stored across your Telegram vault</p>
 
           <div className="flex items-center justify-between text-[11px] text-neutral-400 pt-0.5">
             <span>{totalFiles} files</span>
@@ -222,8 +226,8 @@ export default function Sidebar({
         </div>
 
         {/* Server Connection Status & Config */}
-        <div 
-          onClick={() => setIsConnectModalOpen(true)}
+        <button type="button" aria-label="Configure server connection"
+          onClick={() => { onCloseMobile?.(); setIsConnectModalOpen(true); }}
           className="group cursor-pointer p-2.5 rounded-xl bg-neutral-900/40 hover:bg-neutral-800/60 border border-white/5 transition-all flex items-center justify-between text-xs"
         >
           <div className="flex items-center gap-2.5 min-w-0">
@@ -242,17 +246,11 @@ export default function Sidebar({
               </span>
             </div>
           </div>
-          <button 
-            type="button"
-            className="p-1 rounded-md bg-white/5 text-neutral-400 group-hover:text-white group-hover:bg-white/10 transition-colors"
-            title="Configure Server Connection"
-          >
-            <Settings2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
+          <span className="p-1 rounded-md bg-white/5 text-neutral-400 group-hover:text-white group-hover:bg-white/10 transition-colors"><Settings2 className="w-3.5 h-3.5" /></span>
+        </button>
 
         {/* Finder WebDAV Quick Connect */}
-        <div 
+        <button type="button" aria-label="Copy Finder mount URL" disabled={!finderMountUrl}
           onClick={copyWebDavUrl}
           className="group cursor-pointer p-2.5 rounded-xl bg-neutral-900/20 hover:bg-neutral-800/40 border border-white/5 transition-all flex items-center justify-between text-xs"
         >
@@ -262,17 +260,18 @@ export default function Sidebar({
               {finderMountUrl}
             </code>
           </div>
-          <button 
-            type="button"
-            className="p-1.5 rounded-md bg-white/5 text-neutral-400 group-hover:text-white transition-colors shrink-0"
-            title="Copy Finder Mount URL"
-          >
+          <span className="p-1.5 rounded-md bg-white/5 text-neutral-400 group-hover:text-white transition-colors shrink-0">
             {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-          </button>
-        </div>
+          </span>
+        </button>
       </div>
     </aside>
 
+    <nav className="mobile-dock" aria-label="Mobile navigation">
+      {[{ href: "/", label: "Vault", icon: Folder, active: isAllFiles }, { href: "/inbox", label: "Inbox", icon: Inbox, active: isInbox }, { href: "/trash", label: "Trash", icon: Trash2, active: isTrash }, { href: "/system", label: "System", icon: Activity, active: isSystem }].map(({ href, label, icon: Icon, active }) => (
+        <Link key={href} href={href} aria-current={active ? "page" : undefined} onClick={() => handleLinkClick(href === "/" ? "/" : href === "/inbox" ? "/Inbox" : undefined)}><Icon size={21} strokeWidth={1.7} /><span>{label}</span></Link>
+      ))}
+    </nav>
     <ServerConnectModal 
       isOpen={isConnectModalOpen}
       onClose={() => setIsConnectModalOpen(false)}

@@ -16,6 +16,8 @@ export const metadata: Metadata = {
   title: "Telegram-NAS | Encrypted Cloud Storage",
   description: "Backend-managed encrypted storage backed by Telegram",
   referrer: "no-referrer",
+  applicationName: "Telegram NAS",
+  appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "Telegram NAS" },
   robots: { index: false, follow: false },
   icons: {
     icon: [
@@ -23,15 +25,16 @@ export const metadata: Metadata = {
       { url: "/favicon.ico", sizes: "any" },
     ],
     shortcut: "/icon.svg",
-    apple: "/icon.svg",
+    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
   },
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  themeColor: "#08090d",
+  viewportFit: "cover",
+  colorScheme: "dark",
+  themeColor: "#0a1114",
 };
 
 export default function RootLayout({
@@ -44,7 +47,7 @@ export default function RootLayout({
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} dark h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-[#08090d] text-neutral-100 selection:bg-cyan-500/30 selection:text-cyan-200">
+      <body className="min-h-full flex flex-col bg-[#0a1114] text-neutral-100 selection:bg-emerald-500/30 selection:text-emerald-200">
         <div className="ambient-glow" />
         <div className="relative z-10 flex-1 flex">{children}</div>
       </body>

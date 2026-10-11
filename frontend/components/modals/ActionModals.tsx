@@ -1,13 +1,16 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
+import { useDialog } from "@/hooks/useDialog";
 import { X } from "lucide-react";
 import { FileNode } from "@/lib/types";
 
 function Frame({ title, loading, onClose, children }: { title: string; loading: boolean; onClose: () => void; children: React.ReactNode }) {
+  const panel = useRef<HTMLDivElement>(null);
+  useDialog(panel, () => { if (!loading) onClose(); });
   return <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
     <div className="fixed inset-0" onClick={() => { if (!loading) onClose(); }} />
-    <div className="relative w-full max-w-sm rounded-2xl glass-panel border border-white/10 p-5 shadow-2xl">
+    <div ref={panel} role="dialog" aria-modal="true" aria-label={title} className="modal-panel relative w-full max-w-sm rounded-2xl glass-panel border border-white/10 p-5 shadow-2xl">
       <div className="flex justify-between items-center mb-4"><h3 className="text-sm font-semibold">{title}</h3>
         <button disabled={loading} onClick={onClose} aria-label="Close"><X className="w-4 h-4" /></button>
       </div>{children}

@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import Sidebar from "@/components/layout/Sidebar";
 import Header from "@/components/layout/Header";
+import VaultIntro from "@/components/layout/VaultIntro";
 import FileGrid from "@/components/files/FileGrid";
 import FileRowList from "@/components/files/FileRowList";
 import DropZoneOverlay from "@/components/upload/DropZoneOverlay";
@@ -164,7 +165,7 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
   };
 
   return (
-    <div className="flex w-full h-screen overflow-hidden bg-[#08090d]">
+    <div className="app-shell">
       {/* Sidebar Navigation */}
       <Sidebar
         currentPath={currentPath}
@@ -175,7 +176,7 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
       />
 
       {/* Main Workspace Content */}
-      <div className="flex-1 flex flex-col h-screen overflow-hidden">
+      <div className="workspace">
         <Header
           breadcrumbs={breadcrumbs}
           onNavigate={handleNavigate}
@@ -188,7 +189,9 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
           onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
         />
 
-        <main className="flex-1 overflow-y-auto relative">
+        <main className="workspace-main relative">
+          <VaultIntro items={items} path={currentPath} query={searchQuery} loading={initialLoading} error={!!loadError} />
+          <div className="section-heading"><h2>{searchQuery ? "Search results" : "Your collection"}</h2><span>{initialLoading || loadError ? "VAULT / EXPLORER" : `${items.length} items`}</span></div>
           {/* Subtle navigation loading progress bar */}
           {isNavigating && (
             <div className="absolute top-0 left-0 right-0 h-0.5 z-30 bg-gradient-to-r from-cyan-400 via-emerald-400 to-indigo-500 animate-pulse pointer-events-none" />
@@ -208,10 +211,10 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
                 Unable to Connect to Telegram-NAS Backend
               </h3>
               <p className="text-xs text-neutral-400 mt-1.5 max-w-md leading-relaxed">
-                Could not reach the server at <code className="text-cyan-400 font-mono text-[11px]">{getEffectiveApiUrl()}</code>.
+                Could not reach the server at <code className="text-cyan-400 font-mono text-[11px] break-all">{getEffectiveApiUrl()}</code>.
                 Make sure your backend engine is running and CORS is configured, or point to your remote server.
               </p>
-              <div className="flex items-center gap-3 mt-5">
+              <div className="flex flex-wrap justify-center items-center gap-3 mt-5">
                 <button
                   onClick={() => setIsConnectModalOpen(true)}
                   className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium text-black bg-gradient-to-r from-cyan-400 to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 transition-all shadow-md shadow-cyan-500/20"

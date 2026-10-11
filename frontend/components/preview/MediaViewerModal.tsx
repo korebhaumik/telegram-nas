@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
+import { useDialog } from "@/hooks/useDialog";
 import { X, Download, FileText, AlertTriangle, Loader2, ExternalLink } from "lucide-react";
 import { FileNode } from "@/lib/types";
 import { getDownloadUrl, getStreamUrl, getPreviewUrl, apiFetch } from "@/lib/api";
@@ -23,6 +24,8 @@ export default function MediaViewerModal({ item, onClose }: MediaViewerModalProp
 }
 
 function FilePreview({ item, onClose }: MediaViewerModalProps) {
+  const panel = useRef<HTMLDivElement>(null);
+  useDialog(panel, onClose);
   const [textContent, setTextContent] = useState<string | null>(null);
   const [loadingText, setLoadingText] = useState(true);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -85,7 +88,7 @@ function FilePreview({ item, onClose }: MediaViewerModalProps) {
         onClick={onClose}
       />
 
-      <div className={`relative w-full ${isAudio ? "max-w-lg max-h-[92vh]" : "max-w-5xl h-[92vh] max-h-[92vh]"} flex flex-col rounded-2xl glass-panel shadow-2xl border border-white/10 overflow-hidden z-10 animate-in zoom-in-95 duration-200`}>
+      <div ref={panel} role="dialog" aria-modal="true" aria-label={`Preview ${item.name}`} className={`media-panel relative w-full ${isAudio ? "max-w-lg max-h-[92dvh]" : "max-w-5xl h-[92dvh] max-h-[92dvh]"} flex flex-col rounded-2xl glass-panel shadow-2xl border border-white/10 overflow-hidden z-10 animate-in zoom-in-95 duration-200`}>
         {/* Header */}
         <div className="px-3.5 sm:px-5 py-2.5 sm:py-3 bg-neutral-900/85 border-b border-white/5 flex items-center justify-between shrink-0 gap-2">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0 pr-2">

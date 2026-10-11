@@ -1,36 +1,33 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Telegram NAS frontend
 
-## Getting Started
+A responsive vault workspace with file previews, uploads, recovery, and system telemetry. The dark orbital design includes touch-friendly file menus, a mobile navigation dock, reduced-motion support, and iPhone safe-area spacing.
 
-First, run the development server:
+## Development
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
+```sh
+bun install
 bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open http://localhost:3000. The development server proxies `/api` to `BACKEND_URL` (default: `http://127.0.0.1:8080`). You can also configure a remote engine from the UI.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```sh
+bun run typecheck
+bun run lint
+bun test tests
+bun run build:export
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+The static build is generated in `out/` for deployment with the NAS engine. Static hosting cannot proxy API requests; serve alongside the engine or configure its reachable HTTPS URL and CORS.
 
-## Learn More
+## iPhone / home-screen app
 
-To learn more about Next.js, take a look at the following resources:
+1. Deploy the frontend over HTTPS and open it in Safari.
+2. Choose **Share → Add to Home Screen**, leaving **Open as Web App** enabled if offered.
+3. Launch **Telegram NAS** from the home screen.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+The manifest, PNG icons, and Apple web-app metadata provide standalone presentation. Dynamic viewport sizing and safe areas accommodate the Dynamic Island, browser chrome, and home indicator. Pinch zoom remains enabled; 16px mobile inputs avoid Safari's focus zoom.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+This is an **online** vault: there is no service worker or offline file cache. Uploads, previews, and directory queries require the backend, and iOS may suspend uploads when the app is backgrounded. Keep the app foregrounded during transfers.
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+For device QA, check grid/list menus, deep folder breadcrumbs, keyboard-open search and connection forms, long filenames, the upload drawer above the dock, and portrait/landscape safe areas in Safari and standalone mode.

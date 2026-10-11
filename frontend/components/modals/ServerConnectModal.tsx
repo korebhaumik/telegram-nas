@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { useDialog } from "@/hooks/useDialog";
 import { 
   Server, 
   X, 
@@ -48,6 +49,8 @@ function ServerConnectForm({ onClose, onConnected }: ServerConnectModalProps) {
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("");
   const testId = useRef(0);
+  const panel = useRef<HTMLDivElement>(null);
+  useDialog(panel, onClose);
 
   useEffect(() => () => { testId.current += 1; }, []);
 
@@ -97,7 +100,7 @@ function ServerConnectForm({ onClose, onConnected }: ServerConnectModalProps) {
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
       <div className="fixed inset-0" onClick={onClose} />
       
-      <div className="relative w-full max-w-xl md:max-w-2xl max-h-[92vh] flex flex-col rounded-2xl glass-panel border border-white/10 p-5 sm:p-7 shadow-2xl z-10 animate-in zoom-in-95 duration-200">
+      <div ref={panel} role="dialog" aria-modal="true" aria-label="Server connection" className="modal-panel relative w-full max-w-xl md:max-w-2xl max-h-[92dvh] flex flex-col rounded-2xl glass-panel border border-white/10 p-5 sm:p-7 shadow-2xl z-10 animate-in zoom-in-95 duration-200">
         {/* Modal Header */}
         <div className="flex items-center justify-between border-b border-white/5 pb-4 shrink-0">
           <div className="flex items-center gap-3 min-w-0 pr-2">

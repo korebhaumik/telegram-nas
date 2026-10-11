@@ -105,16 +105,16 @@ export default function SystemPage() {
   const finderMountUrl = getFinderMountUrl(stats);
 
   return (
-    <div className="flex w-full h-screen overflow-hidden bg-[#08090d]">
+    <div className="app-shell">
       <Sidebar
         storageRefreshTrigger={statsRevision}
         mobileOpen={mobileSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
       />
 
-      <div className="flex-1 flex flex-col h-screen overflow-hidden">
+      <div className="workspace">
         {/* Header */}
-        <header className="h-16 px-3 sm:px-6 flex items-center justify-between border-b border-white/5 bg-neutral-950/40 backdrop-blur-md shrink-0 gap-2">
+        <header className="system-header px-3 sm:px-6 flex items-center justify-between border-b border-white/5 backdrop-blur-md shrink-0 gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
@@ -142,7 +142,8 @@ export default function SystemPage() {
         </header>
 
         {/* Content Body */}
-        <main className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 sm:py-5">
+        <main className="workspace-main px-4 sm:px-8 py-6">
+          <div className="system-intro"><p className="eyebrow">BEHIND THE ORBIT</p><h1>Mission control.</h1><p>Your engine, connections, and storage. All in one place.</p></div>
           <div className="max-w-6xl mx-auto w-full space-y-4 sm:space-y-5">
             {(stats?.config.mock_storage || (stats?.config.legacy_oversized_chunks ?? 0) > 0 || (stats?.cache.protected_legacy_chunks ?? 0) > 0 || stats?.config.maintenance_error) && (
               <div role="alert" className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/10 text-sm text-amber-200 space-y-1">

@@ -31,7 +31,7 @@ export default function UploadDrawer({
   const completedCount = tasks.filter((t) => t.status === "completed").length;
 
   return (
-    <div className="fixed bottom-5 right-5 z-40 w-96 max-w-[calc(100vw-2.5rem)] rounded-2xl glass-panel shadow-2xl border border-white/10 overflow-hidden transition-all duration-300">
+    <div className="upload-drawer fixed bottom-5 right-5 z-40 w-96 max-w-[calc(100vw-2.5rem)] rounded-2xl glass-panel shadow-2xl border border-white/10 overflow-hidden transition-all duration-300">
       {/* Drawer Header */}
       <div 
         onClick={() => setIsMinimized(!isMinimized)}
@@ -62,7 +62,9 @@ export default function UploadDrawer({
           )}
           <button
             onClick={() => setIsMinimized(!isMinimized)}
-            className="p-1 text-neutral-400 hover:text-white rounded"
+            aria-label={isMinimized ? "Expand uploads" : "Minimize uploads"}
+            aria-expanded={!isMinimized}
+            className="min-w-11 min-h-11 flex items-center justify-center text-neutral-400 hover:text-white rounded"
           >
             {isMinimized ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
           </button>

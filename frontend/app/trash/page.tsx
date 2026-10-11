@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import Sidebar from "@/components/layout/Sidebar";
 import Header from "@/components/layout/Header";
+import VaultIntro from "@/components/layout/VaultIntro";
 import FileGrid from "@/components/files/FileGrid";
 import FileRowList from "@/components/files/FileRowList";
 import { DeleteConfirmModal } from "@/components/modals/ActionModals";
@@ -64,14 +65,16 @@ export default function TrashPage() {
   };
 
   return (
-    <div className="flex w-full h-screen overflow-hidden bg-[#08090d]">
+    <div className="app-shell">
       <Sidebar storageRefreshTrigger={revision} mobileOpen={mobileSidebarOpen} onCloseMobile={() => setMobileSidebarOpen(false)} />
-      <div className="flex-1 flex flex-col h-screen overflow-hidden">
+      <div className="workspace">
         <Header breadcrumbs={[{ id: 0, name: "Trash", path: "/" }, ...folders.map(n => ({ id: n.id, name: n.name, path: n.path }))]}
           onNavigate={path => { setSearchQuery(""); setFolders(prev => path === "/" ? [] : prev.slice(0, prev.findIndex(n => n.path === path)+1)); }}
           searchQuery={searchQuery} onSearchChange={setSearchQuery} viewMode={viewMode} onViewModeChange={setViewMode}
           onOpenNewFolderModal={() => {}} onFilesSelected={() => {}} isTrashView onOpenMobileSidebar={() => setMobileSidebarOpen(true)} />
-        <main className="flex-1 overflow-y-auto">
+        <main className="workspace-main">
+          <VaultIntro items={items} trash query={searchQuery} loading={loading} error={!!error} />
+          <div className="section-heading"><h2>Deleted collection</h2><span>RECOVER / RELEASE</span></div>
           {loading ? <div className="p-12 flex justify-center"><Loader2 className="animate-spin" /></div>
             : error ? <div className="p-8 text-rose-300">{error}<button className="ml-4" onClick={() => void load()}>Retry</button></div>
             : viewMode === "grid" ? <FileGrid {...props} /> : <FileRowList {...props} />}
