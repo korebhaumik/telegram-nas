@@ -26,6 +26,11 @@ export default function MediaViewerModal({ item, onClose }: MediaViewerModalProp
 function FilePreview({ item, onClose }: MediaViewerModalProps) {
   const panel = useRef<HTMLDivElement>(null);
   useDialog(panel, onClose);
+  useEffect(() => {
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previous; };
+  }, []);
   const [textContent, setTextContent] = useState<string | null>(null);
   const [loadingText, setLoadingText] = useState(true);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -88,7 +93,7 @@ function FilePreview({ item, onClose }: MediaViewerModalProps) {
         onClick={onClose}
       />
 
-      <div ref={panel} role="dialog" aria-modal="true" aria-label={`Preview ${item.name}`} className={`media-panel relative w-full ${isAudio ? "max-w-lg max-h-[92dvh]" : "max-w-5xl h-[92dvh] max-h-[92dvh]"} flex flex-col rounded-2xl glass-panel shadow-2xl border border-white/10 overflow-hidden z-10 animate-in zoom-in-95 duration-200`}>
+      <div ref={panel} role="dialog" aria-modal="true" aria-label={`Preview ${item.name}`} className={`media-panel ${isPdf ? "pdf-media-panel" : ""} relative w-full ${isAudio ? "max-w-lg max-h-[92dvh]" : "max-w-5xl h-[92dvh] max-h-[92dvh]"} flex flex-col rounded-2xl glass-panel shadow-2xl border border-white/10 overflow-hidden z-10 animate-in zoom-in-95 duration-200`}>
         {/* Header */}
         <div className="px-3.5 sm:px-5 py-2.5 sm:py-3 bg-neutral-900/85 border-b border-white/5 flex items-center justify-between shrink-0 gap-2">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0 pr-2">
@@ -111,6 +116,7 @@ function FilePreview({ item, onClose }: MediaViewerModalProps) {
                 rel="noopener noreferrer"
                 className="flex items-center gap-1 sm:gap-1.5 px-2.5 py-1.5 text-xs rounded-xl bg-cyan-500/10 text-cyan-400 hover:bg-cyan-500/20 transition-colors border border-cyan-500/20 font-medium"
                 title="Open in native browser tab"
+                aria-label="Open PDF in new tab"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Open in New Tab</span>
@@ -122,6 +128,7 @@ function FilePreview({ item, onClose }: MediaViewerModalProps) {
               download
               className="flex items-center gap-1 sm:gap-1.5 px-2.5 py-1.5 text-xs rounded-xl bg-white/5 text-neutral-300 hover:text-white hover:bg-white/10 transition-colors border border-white/5 font-medium"
               title="Download file"
+              aria-label="Download file"
             >
               <Download className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Download</span>
@@ -131,6 +138,7 @@ function FilePreview({ item, onClose }: MediaViewerModalProps) {
               onClick={onClose}
               className="p-1.5 rounded-xl text-neutral-400 hover:text-white hover:bg-white/10 transition-colors"
               title="Close viewer"
+              aria-label="Close viewer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -138,7 +146,7 @@ function FilePreview({ item, onClose }: MediaViewerModalProps) {
         </div>
 
         {/* Content Viewer Body */}
-        <div className="flex-1 overflow-hidden p-2 sm:p-3 flex flex-col bg-black/40 min-h-0">
+        <div className={`flex-1 overflow-hidden ${isPdf ? "p-0 sm:p-3" : "p-2 sm:p-3"} flex flex-col bg-black/40 min-h-0`}>
           {previewError || limitError ? (
             <div className="flex-1 flex flex-col items-center justify-center p-12 text-center max-w-md mx-auto animate-in fade-in zoom-in-95 duration-200">
               <div className="w-14 h-14 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 mb-4 shadow-[0_0_30px_rgba(245,158,11,0.2)]">

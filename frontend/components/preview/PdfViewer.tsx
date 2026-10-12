@@ -1,305 +1,181 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
+import type { PDFDocumentProxy, PDFDocumentLoadingTask } from "pdfjs-dist";
 import { apiFetch } from "@/lib/api";
-import type { PDFDocumentProxy, PDFDocumentLoadingTask, RenderTask } from "pdfjs-dist";
-import { 
-  ChevronLeft, 
-  ChevronRight, 
-  ZoomIn, 
-  ZoomOut, 
-  RefreshCcw, 
-  Loader2, 
-  AlertCircle, 
-  Download, 
-  ExternalLink 
-} from "lucide-react";
+import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut, RotateCw, Loader2, AlertCircle, Download, ExternalLink, RefreshCcw } from "lucide-react";
+import PdfPage from "./PdfPage";
 
-interface PdfViewerProps {
-  src: string;
-  downloadUrl: string;
-  filename: string;
+interface PdfViewerProps { src: string; downloadUrl: string; filename: string }
+interface Anchor { page: number; fraction: number }
+
+// A new source gets a fresh reading position, zoom, and document lifecycle.
+export default function PdfViewer(props: PdfViewerProps) {
+  return <PdfDocumentViewer key={props.src} {...props} />;
 }
 
-export default function PdfViewer({ src, downloadUrl, filename }: PdfViewerProps) {
-  const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [numPages, setNumPages] = useState(0);
-  const [zoom, setZoom] = useState(1.0);
-  const [loading, setLoading] = useState(true);
-  const [pageRendering, setPageRendering] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [viewportWidth, setViewportWidth] = useState(800);
-
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  // Load PDF Document in background using PDF.js
-  useEffect(() => {
-    let isCancelled = false;
-    const controller = new AbortController();
-    let loadingTask: PDFDocumentLoadingTask | null = null;
-    let loadedDoc: PDFDocumentProxy | null = null;
-
-    async function loadPdf() {
-      try {
-        setLoading(true);
-        setError(null);
-        setPdfDoc(null);
-
-        // Dynamically import pdfjs-dist on client side
-        const pdfjs = await import("pdfjs-dist");
-        pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.js";
-
-        if (isCancelled) return;
-        const response = await apiFetch(src, { signal: controller.signal });
-        if (!response.ok) {
-          throw new Error(`Failed to load PDF stream (HTTP ${response.status})`);
-        }
-        const arrayBuffer = await response.arrayBuffer();
-
-        if (isCancelled) return;
-        loadingTask = pdfjs.getDocument({ data: arrayBuffer, isEvalSupported: false });
-        const doc = await loadingTask.promise;
-        loadedDoc = doc;
-        if (isCancelled) { await doc.destroy(); return; }
-
-        if (!isCancelled) {
-          setPdfDoc(doc);
-          setNumPages(doc.numPages);
-          setCurrentPage(1);
-          setLoading(false);
-        }
-      } catch (err: unknown) {
-        if (!isCancelled) {
-          console.error("PDF.js loading error:", err);
-          setError(err instanceof Error ? err.message : "Could not parse or render PDF document.");
-          setLoading(false);
-        }
-      }
-    }
-
-    loadPdf();
-
-    return () => {
-      isCancelled = true;
-      controller.abort();
-      void (loadedDoc ? loadedDoc.destroy() : loadingTask?.destroy());
-    };
-  }, [src]);
+function PdfDocumentViewer({ src, downloadUrl, filename }: PdfViewerProps) {
+  const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageInput, setPageInput] = useState("1");
+  const [zoom, setZoom] = useState(1);
+  const [rotation, setRotation] = useState(0);
+  const [width, setWidth] = useState(320);
+  const [aspect, setAspect] = useState(1.414);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const anchor = useRef<Anchor>({ page: 1, fraction: 0 });
+  const restoreAnchor = useRef<Anchor | null>(null);
+  const frame = useRef<number | null>(null);
+  const count = doc?.numPages || 0;
 
   useEffect(() => {
-    const container = containerRef.current;
-    if (!container) return;
-    const observer = new ResizeObserver(() => setViewportWidth(Math.max(1, container.clientWidth - 48)));
-    observer.observe(container);
-    return () => observer.disconnect();
-  }, [loading]);
-
-  // Render current page onto HTML5 Canvas
-  useEffect(() => {
-    if (!pdfDoc) return;
-    let renderTask: RenderTask | null = null;
     let cancelled = false;
-
-    async function renderPage() {
+    const controller = new AbortController();
+    let task: PDFDocumentLoadingTask | null = null;
+    async function load() {
       try {
-        setPageRendering(true);
-        const page = await pdfDoc!.getPage(currentPage);
+        const pdfjs = await import("pdfjs-dist");
         if (cancelled) return;
-        const canvas = canvasRef.current;
-        if (!canvas) return;
-
-        const containerWidth = viewportWidth;
-
-        // Calculate responsive scale
-        const unscaledViewport = page.getViewport({ scale: 1 });
-        const fitScale = Math.max(0.6, Math.min(containerWidth / unscaledViewport.width, 1.8));
-        const finalScale = fitScale * zoom;
-
-        const viewport = page.getViewport({ scale: finalScale });
-
-        // High-DPI Retina scaling
-        const pixelRatio = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
-        canvas.width = Math.floor(viewport.width * pixelRatio);
-        canvas.height = Math.floor(viewport.height * pixelRatio);
-        canvas.style.width = `${Math.floor(viewport.width)}px`;
-        canvas.style.height = `${Math.floor(viewport.height)}px`;
-
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
-        ctx.scale(pixelRatio, pixelRatio);
-
-        renderTask = page.render({
-          canvasContext: ctx,
-          viewport: viewport,
-        });
-
-        await renderTask.promise;
-        if (!cancelled) setPageRendering(false);
-      } catch (err: unknown) {
-        if (!(err instanceof Error && err.name === "RenderingCancelledException")) {
-          console.error("PDF page render error:", err);
-        }
-        if (!cancelled) { setPageRendering(false); setError(err instanceof Error ? err.message : "PDF rendering failed"); }
+        pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.js";
+        const response = await apiFetch(src, { signal: controller.signal });
+        if (!response.ok) throw new Error(`Unable to load PDF (HTTP ${response.status}).`);
+        const data = await response.arrayBuffer();
+        if (cancelled) return;
+        task = pdfjs.getDocument({ data, isEvalSupported: false });
+        const document = await task.promise;
+        const first = await document.getPage(1);
+        if (cancelled) return;
+        const viewport = first.getViewport({ scale: 1 });
+        setAspect(viewport.height / viewport.width);
+        anchor.current = { page: 1, fraction: 0 };
+        setPage(1);
+        setPageInput("1");
+        setDoc(document);
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : "This PDF could not be opened.");
       }
     }
-
-    renderPage();
-
+    void load();
     return () => {
       cancelled = true;
-      if (renderTask) {
-        renderTask.cancel();
-      }
+      controller.abort();
+      void task?.destroy().catch(() => {});
     };
-  }, [pdfDoc, currentPage, zoom, viewportWidth]);
+  }, [src, attempt]);
 
-  const handlePrevPage = () => {
-    setCurrentPage((prev) => Math.max(prev - 1, 1));
+  const rememberPosition = useCallback(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const top = scroller.getBoundingClientRect().top + 12;
+    const pages = scroller.querySelectorAll<HTMLElement>("[data-pdf-page]");
+    // The page crossing the top reading edge, not whichever page last rendered.
+    let current = pages[0];
+    for (const candidate of pages) {
+      if (candidate.getBoundingClientRect().top <= top + 1) current = candidate;
+      else break;
+    }
+    if (!current) return;
+    const rect = current.getBoundingClientRect();
+    const number = Number(current.dataset.pdfPage);
+    if (number !== anchor.current.page) setPageInput(String(number));
+    anchor.current = { page: number, fraction: Math.max(0, Math.min(1, (top - rect.top) / Math.max(1, rect.height))) };
+    setPage(number);
+  }, []);
+
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const measure = () => {
+      const next = Math.max(1, scroller.clientWidth - 24);
+      if (!scroller.clientWidth) return;
+      restoreAnchor.current = { ...anchor.current };
+      setWidth(previous => previous === next ? previous : next);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    const position = restoreAnchor.current;
+    const scroller = scrollRef.current;
+    if (!position || !scroller) return;
+    const node = scroller.querySelector<HTMLElement>(`[data-pdf-page="${position.page}"]`);
+    if (node) {
+      scroller.scrollTop += node.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12 + node.getBoundingClientRect().height * position.fraction;
+    }
+    restoreAnchor.current = null;
+  }, [width, zoom, rotation]);
+
+  useEffect(() => () => { if (frame.current !== null) cancelAnimationFrame(frame.current); }, []);
+  const onScroll = () => {
+    if (frame.current !== null) return;
+    frame.current = requestAnimationFrame(() => { frame.current = null; rememberPosition(); });
+  };
+  const goToPage = (number: number) => {
+    const next = Math.max(1, Math.min(count, number));
+    const scroller = scrollRef.current;
+    const node = scroller?.querySelector<HTMLElement>(`[data-pdf-page="${next}"]`);
+    if (!scroller || !node) return;
+    scroller.scrollTop += node.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12;
+    anchor.current = { page: next, fraction: 0 };
+    setPage(next);
+    setPageInput(String(next));
+  };
+  const changeZoom = (next: number) => {
+    rememberPosition();
+    restoreAnchor.current = { ...anchor.current };
+    setZoom(Math.max(0.5, Math.min(3, Math.round(next * 100) / 100)));
+  };
+  const submitPage = () => {
+    const number = Number(pageInput);
+    if (Number.isInteger(number) && number > 0) goToPage(number);
+    else setPageInput(String(page));
   };
 
-  const handleNextPage = () => {
-    setCurrentPage((prev) => Math.min(prev + 1, numPages));
-  };
-
-  const handleZoomIn = () => {
-    setZoom((prev) => Math.min(prev + 0.2, 2.5));
-  };
-
-  const handleZoomOut = () => {
-    setZoom((prev) => Math.max(prev - 0.2, 0.6));
-  };
-
-  const handleResetZoom = () => {
-    setZoom(1.0);
-  };
-
-  if (error) {
-    return (
-      <div className="flex-1 w-full h-full flex flex-col items-center justify-center p-8 text-center max-w-md mx-auto">
-        <div className="w-14 h-14 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 mb-4 shadow-[0_0_30px_rgba(245,158,11,0.2)]">
-          <AlertCircle className="w-7 h-7" />
-        </div>
-        <h4 className="text-sm font-semibold text-white mb-1">Could Not Display PDF</h4>
-        <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
-          {error}
-        </p>
-        <div className="mt-6 flex items-center gap-3">
-          <a
-            href={src}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-black bg-cyan-400 hover:bg-cyan-300 transition-all shadow-md"
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-            <span>Open in New Tab</span>
-          </a>
-          <a
-            href={downloadUrl}
-            download
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium text-neutral-200 bg-neutral-900 border border-white/10 hover:bg-neutral-800 transition-all"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Download</span>
-          </a>
-        </div>
+  return <div className="pdf-viewer" aria-label={`PDF viewer: ${filename}`}>
+    <div className="pdf-toolbar" aria-label="PDF controls">
+      <div className="pdf-control-group">
+        <button type="button" aria-label="Previous page" title="Previous page" disabled={!doc || page <= 1} onClick={() => goToPage(page - 1)}><ChevronLeft size={18} /></button>
+        <form onSubmit={event => { event.preventDefault(); submitPage(); }} className="pdf-page-jump">
+          <label htmlFor="pdf-page-number" className="sr-only">Page number</label>
+          <input id="pdf-page-number" type="text" inputMode="numeric" pattern="[0-9]*" value={pageInput} disabled={!doc} onChange={event => setPageInput(event.target.value)} onBlur={submitPage} aria-label="Page number" />
+          <span aria-label={`${count} pages`}>/ {count || "—"}</span>
+        </form>
+        <button type="button" aria-label="Next page" title="Next page" disabled={!doc || page >= count} onClick={() => goToPage(page + 1)}><ChevronRight size={18} /></button>
       </div>
-    );
-  }
-
-  return (
-    <div className="flex flex-col h-full w-full rounded-xl bg-[#090a0f] border border-white/5 overflow-hidden select-none relative text-xs">
-      {/* PDF Controls Floating Toolbar */}
-      <div className="flex items-center justify-between px-3.5 py-2 border-b border-white/5 bg-neutral-900/60 select-none shrink-0 gap-2 flex-wrap">
-        {/* Page Navigation */}
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={handlePrevPage}
-            disabled={currentPage <= 1 || loading}
-            className="p-1 rounded-lg text-neutral-300 hover:text-white hover:bg-white/10 transition-colors disabled:opacity-30 disabled:pointer-events-none"
-            title="Previous Page"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-
-          <span className="font-mono text-xs text-neutral-300 px-1">
-            {loading ? "..." : `${currentPage} / ${numPages}`}
-          </span>
-
-          <button
-            type="button"
-            onClick={handleNextPage}
-            disabled={currentPage >= numPages || loading}
-            className="p-1 rounded-lg text-neutral-300 hover:text-white hover:bg-white/10 transition-colors disabled:opacity-30 disabled:pointer-events-none"
-            title="Next Page"
-          >
-            <ChevronRight className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Zoom Controls */}
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={handleZoomOut}
-            disabled={zoom <= 0.6 || loading}
-            className="p-1 rounded-md text-neutral-300 hover:text-white hover:bg-white/10 transition-colors disabled:opacity-30"
-            title="Zoom Out"
-          >
-            <ZoomOut className="w-3.5 h-3.5" />
-          </button>
-
-          <span className="font-mono text-[11px] text-neutral-400 px-1 min-w-[38px] text-center">
-            {Math.round(zoom * 100)}%
-          </span>
-
-          <button
-            type="button"
-            onClick={handleZoomIn}
-            disabled={zoom >= 2.5 || loading}
-            className="p-1 rounded-md text-neutral-300 hover:text-white hover:bg-white/10 transition-colors disabled:opacity-30"
-            title="Zoom In"
-          >
-            <ZoomIn className="w-3.5 h-3.5" />
-          </button>
-
-          <div className="w-px h-3 bg-white/10 mx-0.5" />
-
-          <button
-            type="button"
-            onClick={handleResetZoom}
-            disabled={loading}
-            className="p-1 rounded-md text-neutral-300 hover:text-white hover:bg-white/10 transition-colors"
-            title="Reset Zoom"
-          >
-            <RefreshCcw className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
-
-      {/* Canvas Viewport */}
-      <div 
-        ref={containerRef}
-        className="flex-1 overflow-auto p-4 flex flex-col items-center justify-start bg-neutral-950 scrollbar-thin relative min-h-0"
-      >
-        {loading ? (
-          <div className="my-auto flex flex-col items-center justify-center gap-3 text-neutral-400 py-12">
-            <Loader2 className="w-7 h-7 animate-spin text-cyan-400" />
-            <span className="font-mono text-xs">Rendering PDF document...</span>
-          </div>
-        ) : (
-          <div className="relative shadow-2xl rounded-lg overflow-hidden bg-white">
-            <canvas ref={canvasRef} className="block" aria-label={`${filename}, page ${currentPage}`} />
-            {pageRendering && (
-              <div className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/60 backdrop-blur-sm text-cyan-400">
-                <Loader2 className="w-4 h-4 animate-spin" />
-              </div>
-            )}
-          </div>
-        )}
+      <div className="pdf-control-group">
+        <button type="button" aria-label="Zoom out" title="Zoom out" disabled={!doc || zoom <= 0.5} onClick={() => changeZoom(zoom - 0.25)}><ZoomOut size={18} /></button>
+        <button type="button" className="pdf-fit-button" aria-label="Fit to width" title="Fit to width (100%)" disabled={!doc} onClick={() => changeZoom(1)}>{zoom === 1 ? "Fit width" : `${Math.round(zoom * 100)}%`}</button>
+        <button type="button" aria-label="Zoom in" title="Zoom in" disabled={!doc || zoom >= 3} onClick={() => changeZoom(zoom + 0.25)}><ZoomIn size={18} /></button>
+        <button type="button" aria-label="Rotate clockwise" title="Rotate clockwise" disabled={!doc} onClick={() => { rememberPosition(); restoreAnchor.current = { ...anchor.current }; setRotation(value => (value + 90) % 360); }}><RotateCw size={18} /></button>
       </div>
     </div>
-  );
+
+    <div ref={scrollRef} className="pdf-scroll-region" tabIndex={0} role="region" aria-label="PDF pages. Scroll to read the document." onScroll={onScroll} onKeyDown={event => {
+      if (event.target !== event.currentTarget || !doc) return;
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Home" || event.key === "End") {
+        event.preventDefault();
+        goToPage(event.key === "Home" ? 1 : event.key === "End" ? count : page + (event.key === "ArrowRight" ? 1 : -1));
+      }
+    }}>
+      {error ? <div className="pdf-message" role="alert">
+        <AlertCircle size={28} className="text-amber-300" />
+        <h4>Unable to display this PDF</h4><p>{error}</p>
+        <div className="pdf-fallback-actions">
+          <button type="button" onClick={() => { setError(""); setDoc(null); setAttempt(value => value + 1); }}><RefreshCcw size={16} />Retry</button>
+          <a href={src} target="_blank" rel="noopener noreferrer"><ExternalLink size={16} />Open in new tab</a>
+          <a href={downloadUrl} download><Download size={16} />Download</a>
+        </div>
+      </div> : !doc ? <div className="pdf-message" role="status"><Loader2 size={28} className="animate-spin text-[var(--mint)]" /><p>Opening PDF…</p></div> : (
+        <div className="pdf-page-stack" style={{ width: Math.max(width, width * zoom) }}>
+          {Array.from({ length: count }, (_, index) => <PdfPage key={index + 1} doc={doc} number={index + 1} width={width * zoom} aspect={aspect} rotation={rotation} scrollRef={scrollRef} filename={filename} />)}
+        </div>
+      )}
+    </div>
+    <div className="pdf-reading-status"><span>{doc ? `Page ${page} of ${count}` : "PDF preview"}</span><span>Scroll to read · Zoom to inspect</span></div>
+  </div>;
 }
