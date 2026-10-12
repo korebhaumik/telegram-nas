@@ -3,15 +3,18 @@ import { DirectoryResponse, FileNode, SearchResponse, SystemStatsResponse } from
 export const SERVER_URL_STORAGE_KEY = "nas_server_url";
 const memoryStorage = new Map<string, string>();
 function stored(kind: "local" | "session", key: string): string | null {
-  try { return (kind === "local" ? localStorage : sessionStorage).getItem(key); }
+  try { return memoryStorage.get(`${kind}:${key}`) ?? (kind === "local" ? localStorage : sessionStorage).getItem(key); }
   catch { return memoryStorage.get(`${kind}:${key}`) || null; }
 }
 function save(kind: "local" | "session", key: string, value: string | null): void {
-  if (value === null) memoryStorage.delete(`${kind}:${key}`); else memoryStorage.set(`${kind}:${key}`, value);
+  memoryStorage.delete(`${kind}:${key}`);
   try {
     const storage = kind === "local" ? localStorage : sessionStorage;
     if (value === null) storage.removeItem(key); else storage.setItem(key, value);
-  } catch { /* Tab-local fallback when browser storage is unavailable. */ }
+  } catch {
+    // Some browsers permit reads but reject writes (e.g. storage quota).
+    if (value !== null) memoryStorage.set(`${kind}:${key}`, value);
+  }
 }
 if (typeof window !== "undefined") window.addEventListener("storage", event => {
   if (event.key === SERVER_URL_STORAGE_KEY || event.key === null) window.dispatchEvent(new CustomEvent("nas_server_url_changed"));
@@ -36,12 +39,21 @@ export function isCustomServerUrlSet(): boolean {
   return Boolean(getCustomServerUrl());
 }
 
+function getDefaultApiBase(): string {
+  return normalizeServerUrl(process.env.NEXT_PUBLIC_API_URL || "");
+}
+
 export function getApiBase(): string {
-  return getCustomServerUrl() || (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/+$/, "");
+  return getCustomServerUrl() || getDefaultApiBase();
 }
 
 export function getDefaultApiUrl(): string {
-  return (process.env.NEXT_PUBLIC_API_URL || (typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8080")).replace(/\/+$/, "");
+  return getDefaultApiBase() || (typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8080");
+}
+
+function connectionBase(target: string): string {
+  // Blank selects the configured default, never the previously saved custom server.
+  return normalizeServerUrl(target) || getDefaultApiBase();
 }
 
 export function getEffectiveApiUrl(): string {
@@ -56,7 +68,7 @@ export function isLocalUrl(value?: string): boolean {
 }
 
 function sessionKey(base = getApiBase()): string {
-  return `nas_session:${base || (typeof window !== "undefined" ? window.location.origin : "")}`;
+  return `nas_session:${normalizeServerUrl(base || getDefaultApiUrl())}`;
 }
 
 export function getAuthHeaders(base = getApiBase()): Record<string, string> {
@@ -68,7 +80,8 @@ export function getAuthHeaders(base = getApiBase()): Record<string, string> {
 export async function apiFetch(input: RequestInfo | URL, options: RequestInit = {}): Promise<Response> {
   const headers = new Headers(options.headers);
   const base = new URL(getEffectiveApiUrl());
-  const target = new URL(input instanceof Request ? input.url : String(input), getDefaultApiUrl());
+  // Relative fetch URLs resolve against the browser, not NEXT_PUBLIC_API_URL.
+  const target = new URL(input instanceof Request ? input.url : String(input), typeof window !== "undefined" ? window.location.href : getDefaultApiUrl());
   if (target.origin === base.origin && target.pathname.startsWith(`${base.pathname.replace(/\/+$/, "")}/api/`) && !target.searchParams.has("access_token")) {
     for (const [name, value] of Object.entries(getAuthHeaders())) headers.set(name, value);
   }
@@ -76,7 +89,7 @@ export async function apiFetch(input: RequestInfo | URL, options: RequestInit = 
 }
 
 export async function loginServer(target: string, username: string, password: string): Promise<void> {
-  const base = normalizeServerUrl(target);
+  const base = connectionBase(target);
   const effective = base || getDefaultApiUrl();
   if (new URL(effective).protocol !== "https:" && !isLocalUrl(effective)) {
     throw new Error("Remote login requires HTTPS to protect credentials and decrypted files");
@@ -84,8 +97,17 @@ export async function loginServer(target: string, username: string, password: st
   const bytes = new TextEncoder().encode(`${username}:${password}`);
   const encoded = btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(""));
   const response = await fetch(`${base}/api/auth/session`, { method: "POST", headers: { Authorization: `Basic ${encoded}` }, signal: AbortSignal.timeout(8000) });
-  if (!response.ok) throw new Error("Login failed; check WEB_USERNAME and WEB_PASSWORD");
+  if (!response.ok) {
+    const detail = await response.json().catch(() => null);
+    const reason = response.status === 401
+      ? "Check the backend WEB_USERNAME and WEB_PASSWORD (not WebDAV credentials)."
+      : typeof detail?.detail === "string" ? detail.detail : "Check the backend and any hosting-provider access protection.";
+    throw new Error(`Login rejected by ${effective} (HTTP ${response.status}). ${reason}`);
+  }
   const data = await response.json();
+  if (typeof data.access_token !== "string" || !data.access_token || typeof data.media_token !== "string" || !data.media_token) {
+    throw new Error(`Invalid login response from ${effective}; expected Telegram NAS session tokens.`);
+  }
   save("session", sessionKey(base), data.access_token);
   save("session", `${sessionKey(base)}:media`, data.media_token);
 }
@@ -123,11 +145,16 @@ export interface ConnectionTestResult {
 export async function testServerConnection(targetUrl?: string, username?: string, password?: string): Promise<ConnectionTestResult> {
   const start = performance.now();
   try {
-    // Blank means default, never the previously saved custom server.
-    const base = targetUrl === undefined ? getApiBase() : normalizeServerUrl(targetUrl);
-    if (username && password) await loginServer(base, username, password);
+    const base = targetUrl === undefined ? getApiBase() : connectionBase(targetUrl);
+    const signedIn = Boolean(username && password);
+    if (signedIn) await loginServer(base, username!, password!);
     const response = await fetch(`${base}/api/system/stats`, { headers: getAuthHeaders(base), signal: AbortSignal.timeout(8000), cache: "no-store" });
-    if (!response.ok) throw new Error(response.status === 401 ? "Login required" : `HTTP ${response.status}`);
+    if (!response.ok) {
+      if (response.status === 401 && signedIn) {
+        throw new Error("Login succeeded, but the backend rejected the new session (HTTP 401). Check for backend restarts, multiple replicas/workers, or a proxy stripping the Bearer Authorization header.");
+      }
+      throw new Error(response.status === 401 ? "Login required" : `HTTP ${response.status}`);
+    }
     const stats: SystemStatsResponse = await response.json();
     if (!stats.storage || !stats.config) throw new Error("Endpoint is not a Telegram NAS server");
     return { ok: true, statusText: stats.config.mock_storage ? "Connected (mock storage; no Telegram)" : stats.status === "online" ? "Connected" : "Connected (storage degraded)", latencyMs: Math.round(performance.now() - start), stats };

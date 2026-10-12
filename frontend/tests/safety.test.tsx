@@ -1,16 +1,18 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import React, { act } from "react";
 import { createRoot, Root } from "react-dom/client";
-import { getFinderMountUrl, normalizeServerUrl, setCustomServerUrl, testServerConnection, getAuthHeaders, getPreviewUrl, getStreamUrl, apiFetch, isLocalUrl } from "../lib/api";
+import { getFinderMountUrl, normalizeServerUrl, setCustomServerUrl, testServerConnection, getAuthHeaders, getPreviewUrl, getStreamUrl, apiFetch, isLocalUrl, loginServer, fetchDirectory } from "../lib/api";
 import { useUploadManager } from "../hooks/useUploadManager";
 import MarkdownViewer from "../components/preview/MarkdownViewer";
 import { SystemStatsResponse } from "../lib/types";
 
 const realFetch = globalThis.fetch;
+const originalApiUrl = process.env.NEXT_PUBLIC_API_URL;
 let root: Root | null = null;
 let container: HTMLDivElement;
 
 beforeEach(() => {
+  delete process.env.NEXT_PUBLIC_API_URL;
   localStorage.clear();
   sessionStorage.clear();
   container = document.createElement("div");
@@ -22,6 +24,8 @@ afterEach(async () => {
   root = null;
   container.remove();
   globalThis.fetch = realFetch;
+  if (originalApiUrl === undefined) delete process.env.NEXT_PUBLIC_API_URL;
+  else process.env.NEXT_PUBLIC_API_URL = originalApiUrl;
 });
 
 test("URL validation forbids active schemes and embedded credentials", () => {
@@ -35,6 +39,72 @@ test("blank connection test uses default rather than old custom endpoint", async
   setCustomServerUrl("https://old.example.com");
   await testServerConnection("");
   expect(globalThis.fetch).toHaveBeenCalledWith("/api/system/stats", expect.anything());
+});
+
+test("default cloud login and API requests share the configured endpoint and session", async () => {
+  process.env.NEXT_PUBLIC_API_URL = "https://engine.example.com/";
+  setCustomServerUrl("https://old.example.com");
+  globalThis.fetch = mock(async (input: RequestInfo | URL) => String(input).endsWith("/api/auth/session")
+    ? Response.json({ access_token: "write-token", media_token: "read-token" })
+    : Response.json({ status: "online", storage: {}, config: {} })) as unknown as typeof fetch;
+  const result = await testServerConnection("", "admin", "test-password");
+  expect(result.ok).toBe(true);
+  const calls = (globalThis.fetch as unknown as ReturnType<typeof mock>).mock.calls;
+  expect(calls[0][0]).toBe("https://engine.example.com/api/auth/session");
+  expect(calls[0][1].headers.Authorization).toStartWith("Basic ");
+  expect(calls[1][0]).toBe("https://engine.example.com/api/system/stats");
+  expect(calls[1][1].headers.Authorization).toBe("Bearer write-token");
+  // Login to the default did not change the selected custom server.
+  expect(getAuthHeaders()).toEqual({});
+  setCustomServerUrl("");
+  await fetchDirectory();
+  expect(calls[2][0]).toBe("https://engine.example.com/api/files?path=%2F&trash=false");
+  expect(calls[2][1].headers.get("Authorization")).toBe("Bearer write-token");
+  expect(getPreviewUrl(1)).toContain("access_token=read-token");
+});
+
+test("explicit custom login and canonical session keys work independently of the default", async () => {
+  process.env.NEXT_PUBLIC_API_URL = "https://default.example.com";
+  globalThis.fetch = mock(async () => Response.json({ access_token: "custom-token", media_token: "media-token" })) as unknown as typeof fetch;
+  await loginServer("https://custom.example.com/", "admin", "test-password");
+  expect(getAuthHeaders("https://custom.example.com/")).toEqual({ Authorization: "Bearer custom-token" });
+  expect(getAuthHeaders("")).toEqual({});
+  expect(globalThis.fetch).toHaveBeenCalledWith("https://custom.example.com/api/auth/session", expect.anything());
+});
+
+test("auth diagnostics distinguish rejected credentials from rejected fresh sessions", async () => {
+  globalThis.fetch = mock(async () => new Response("", { status: 401 })) as unknown as typeof fetch;
+  let result = await testServerConnection("https://engine.example.com", "admin", "test-password");
+  expect(result.error).toContain("Login rejected by https://engine.example.com (HTTP 401)");
+  expect(result.error).toContain("WEB_USERNAME and WEB_PASSWORD");
+  globalThis.fetch = mock(async (input: RequestInfo | URL) => String(input).endsWith("/api/auth/session")
+    ? Response.json({ access_token: "write-token", media_token: "read-token" })
+    : new Response("", { status: 401 })) as unknown as typeof fetch;
+  result = await testServerConnection("https://engine.example.com", "admin", "test-password");
+  expect(result.error).toContain("Login succeeded, but the backend rejected the new session");
+});
+
+test("invalid login payloads do not store bogus session tokens", async () => {
+  globalThis.fetch = mock(async () => Response.json({ status: "ok" })) as unknown as typeof fetch;
+  const result = await testServerConnection("https://engine.example.com", "admin", "test-password");
+  expect(result.error).toContain("Invalid login response");
+  expect(getAuthHeaders("https://engine.example.com")).toEqual({});
+});
+
+test("sessions survive browsers that allow storage reads but reject writes", async () => {
+  const prototype = window.Storage.prototype;
+  const originalSet = prototype.setItem;
+  sessionStorage.setItem("nas_session:https://engine.example.com", "stale-token");
+  globalThis.fetch = mock(async () => Response.json({ access_token: "fresh-token", media_token: "media-token" })) as unknown as typeof fetch;
+  try {
+    prototype.setItem = () => { throw new Error("Storage quota exceeded"); };
+    await loginServer("https://engine.example.com", "admin", "test-password");
+    expect(getAuthHeaders("https://engine.example.com")).toEqual({ Authorization: "Bearer fresh-token" });
+  } finally {
+    prototype.setItem = originalSet;
+    // Successful writes clear the in-memory fallback too.
+    await loginServer("https://engine.example.com", "admin", "test-password");
+  }
 });
 
 test("sessions are scoped by server and media never receives the write token", () => {
@@ -56,6 +126,14 @@ test("stale preview requests never receive another server's write token", async 
   await apiFetch("https://new.example.com/api/files");
   headers = (globalThis.fetch as unknown as ReturnType<typeof mock>).mock.calls[1][1].headers as Headers;
   expect(headers.get("Authorization")).toBe("Bearer new-write-token");
+});
+
+test("relative frontend requests never receive a remote backend session", async () => {
+  process.env.NEXT_PUBLIC_API_URL = "https://engine.example.com";
+  sessionStorage.setItem("nas_session:https://engine.example.com", "backend-token");
+  await apiFetch("/api/system/stats");
+  const headers = (globalThis.fetch as unknown as ReturnType<typeof mock>).mock.calls[0][1].headers as Headers;
+  expect(headers.get("Authorization")).toBeNull();
 });
 
 test("media URLs pin revisions and LAN names are not treated as secure loopback", () => {
