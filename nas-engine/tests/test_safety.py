@@ -174,6 +174,14 @@ async def test_unicode_headers_and_active_content(test_client):
     assert "sandbox" in response.headers["content-security-policy"]
 
 
+def test_dashboard_auth_defaults_to_disabled(monkeypatch):
+    from config import Settings
+    monkeypatch.delenv("WEB_AUTH_ENABLED", raising=False)
+    assert Settings(_env_file=None).WEB_AUTH_ENABLED is False
+    monkeypatch.setenv("WEB_AUTH_ENABLED", "true")
+    assert Settings(_env_file=None).WEB_AUTH_ENABLED is True
+
+
 @pytest.mark.asyncio
 async def test_auth_is_enforced_and_sessions_work(test_client, monkeypatch):
     from config import settings

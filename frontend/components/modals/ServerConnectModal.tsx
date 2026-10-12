@@ -3,30 +3,8 @@
 import React, { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useDialog } from "@/hooks/useDialog";
-import { 
-  Server, 
-  X, 
-  CheckCircle2, 
-  AlertCircle, 
-  Loader2, 
-  RotateCcw, 
-  Wifi, 
-  ShieldAlert,
-  ArrowRight,
-  Globe,
-  HardDrive,
-  Layers,
-  Sparkles
-} from "lucide-react";
-import { 
-  getCustomServerUrl, 
-  setCustomServerUrl, 
-  testServerConnection,
-  ConnectionTestResult,
-  getEffectiveApiUrl,
-  getDefaultApiUrl,
-  isLocalUrl
-} from "@/lib/api";
+import { Server, X, CheckCircle2, AlertCircle, Loader2, Wifi, ShieldCheck, ArrowRight, Globe, Monitor, Eye, EyeOff, ChevronDown } from "lucide-react";
+import { getCustomServerUrl, setCustomServerUrl, testServerConnection, ConnectionTestResult, getEffectiveApiUrl, getDefaultApiUrl, isLocalUrl, normalizeServerUrl } from "@/lib/api";
 import { formatBytes } from "@/lib/utils";
 
 interface ServerConnectModalProps {
@@ -36,6 +14,8 @@ interface ServerConnectModalProps {
 }
 
 const subscribe = () => () => {};
+const inputClass = "w-full rounded-xl border border-white/10 bg-black/20 px-3.5 py-3 text-sm text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus:border-[var(--mint)] disabled:opacity-50";
+
 export default function ServerConnectModal(props: ServerConnectModalProps) {
   const mounted = useSyncExternalStore(subscribe, () => true, () => false);
   return props.isOpen && mounted ? <ServerConnectForm {...props} /> : null;
@@ -43,304 +23,152 @@ export default function ServerConnectModal(props: ServerConnectModalProps) {
 
 function ServerConnectForm({ onClose, onConnected }: ServerConnectModalProps) {
   const [url, setUrl] = useState(getCustomServerUrl);
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
-  const [savedSuccess, setSavedSuccess] = useState(false);
+  const [mode, setMode] = useState<"default" | "custom">(() => getCustomServerUrl() ? "custom" : "default");
+  const [busy, setBusy] = useState<"test" | "connect" | null>(null);
+  const [result, setResult] = useState<ConnectionTestResult | null>(null);
+  const [authEnabled, setAuthEnabled] = useState(false);
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("");
-  const testId = useRef(0);
+  const [showPassword, setShowPassword] = useState(false);
+  const requestId = useRef(0);
+  const pending = useRef(false);
   const panel = useRef<HTMLDivElement>(null);
   useDialog(panel, onClose);
+  useEffect(() => () => { requestId.current += 1; }, []);
 
-  useEffect(() => () => { testId.current += 1; }, []);
+  const target = mode === "default" ? "" : url.trim();
+  let urlError = "";
+  if (mode === "custom") {
+    if (!target) urlError = "Enter your engine’s address to continue.";
+    else {
+      try { normalizeServerUrl(target); }
+      catch { urlError = "Use an HTTP(S) address without credentials, a query, or a fragment."; }
+    }
+  }
+  const credentialError = authEnabled && (!username.trim() || !password) ? "Enter both your web username and password." : "";
+  const selectedUrl = target || getDefaultApiUrl();
+  const insecureRemote = !urlError && selectedUrl.startsWith("http:") && !isLocalUrl(selectedUrl);
+  const clearResult = () => setResult(null);
 
-  const handleTest = async () => {
-    const id = ++testId.current;
-    setTesting(true);
-    setTestResult(null);
-    const result = await testServerConnection(url.trim(), username, password);
-    if (id === testId.current) { setTestResult(result); setTesting(false); }
+  const run = async (action: "test" | "connect") => {
+    if (pending.current || urlError || credentialError) return;
+    pending.current = true;
+    const id = ++requestId.current;
+    setBusy(action);
+    setResult(null);
+    const response = await testServerConnection(target, authEnabled ? username : undefined, authEnabled ? password : undefined);
+    if (id !== requestId.current) return;
+    pending.current = false;
+    setBusy(null);
+    setResult(response);
+    if (response.error === "Login required") setAuthEnabled(true);
+    if (response.ok && action === "connect") {
+      setCustomServerUrl(target);
+      setPassword("");
+      onConnected?.();
+      onClose();
+    }
   };
 
-  const connect = async (target: string) => {
-    const id = ++testId.current;
-    setTesting(true);
-    const result = await testServerConnection(target, username, password);
-    if (id !== testId.current) return;
-    setTesting(false);
-    setTestResult(result);
-    if (!result.ok) return;
-    setCustomServerUrl(target);
-    setSavedSuccess(true);
-    setPassword("");
-    onConnected?.();
-    onClose();
-  };
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    void connect(url.trim());
-  };
-
-  const handleResetDefault = () => { void connect(""); };
-
-  const setPreset = (presetUrl: string) => {
-    testId.current += 1;
-    setTesting(false);
-    setUrl(presetUrl);
-    setTestResult(null);
-  };
-
-  const effectiveUrl = getEffectiveApiUrl();
-  const defaultUrl = getDefaultApiUrl();
-  const isCustomActive = Boolean(getCustomServerUrl().trim());
-  const isEffectiveLocal = isLocalUrl(effectiveUrl);
-  const isDefaultLocal = isLocalUrl(defaultUrl);
-
-  const modalContent = (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="fixed inset-0" onClick={onClose} />
-      
-      <div ref={panel} role="dialog" aria-modal="true" aria-label="Server connection" className="modal-panel relative w-full max-w-xl md:max-w-2xl max-h-[92dvh] flex flex-col rounded-2xl glass-panel border border-white/10 p-5 sm:p-7 shadow-2xl z-10 animate-in zoom-in-95 duration-200">
-        {/* Modal Header */}
-        <div className="flex items-center justify-between border-b border-white/5 pb-4 shrink-0">
-          <div className="flex items-center gap-3 min-w-0 pr-2">
-            <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400 shrink-0 shadow-[0_0_15px_rgba(6,182,212,0.15)]">
-              <Server className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="text-base font-semibold text-white truncate">Remote Server Connection</h3>
-              <p className="text-xs text-neutral-400 truncate mt-0.5">
-                Connect your WebNAS dashboard to any remote or self-hosted Telegram-NAS engine
-              </p>
-            </div>
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-6">
+      <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
+      <div ref={panel} role="dialog" aria-modal="true" aria-labelledby="server-connect-title" aria-describedby="server-connect-description" className="modal-panel glass-panel relative z-10 flex w-full max-w-lg max-h-[92dvh] flex-col overflow-hidden rounded-3xl shadow-2xl">
+        <header className="flex items-start gap-3 border-b border-white/5 px-5 py-5 sm:px-6">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--mint)]/10 text-[var(--mint)]"><Server size={21} /></div>
+          <div className="min-w-0 flex-1">
+            <h2 id="server-connect-title" className="text-lg font-semibold tracking-tight">Server connection</h2>
+            <p id="server-connect-description" className="mt-1 text-xs leading-relaxed text-neutral-400">Choose the engine that stores and serves your files.</p>
           </div>
-          <button
-            onClick={onClose}
-            className="text-neutral-400 hover:text-white p-1.5 rounded-lg transition-colors hover:bg-white/5 shrink-0"
-            title="Close"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+          <button type="button" onClick={onClose} aria-label="Close server connection" className="flex w-11 shrink-0 items-center justify-center rounded-xl text-neutral-400 hover:bg-white/5 hover:text-white"><X size={20} /></button>
+        </header>
 
-        {/* Scrollable Form Body */}
-        <form onSubmit={handleSave} className="flex-1 overflow-y-auto space-y-5 pr-1 scrollbar-thin mt-4">
-          {/* Current Active Server Info Card */}
-          <div className="p-3.5 sm:p-4 rounded-xl bg-neutral-900/60 border border-white/5 flex flex-col sm:flex-row sm:items-center justify-between text-xs gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${isCustomActive ? "bg-cyan-400 animate-pulse" : "bg-emerald-400"}`} />
-              <div className="flex flex-col min-w-0">
-                <span className="text-[10px] text-neutral-400 font-semibold uppercase tracking-wider">
-                  {isCustomActive 
-                    ? (isEffectiveLocal ? "Active: Custom Server (Local)" : "Active: Custom Remote Server") 
-                    : `Active: Default Engine (${isEffectiveLocal ? "Local" : "Cloud"})`}
-                </span>
-                <span className="font-mono text-neutral-200 truncate max-w-[240px] sm:max-w-md text-xs sm:text-[13px] mt-0.5" title={effectiveUrl}>
-                  {effectiveUrl}
-                </span>
+        <form onSubmit={e => { e.preventDefault(); void run("connect"); }} className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6 space-y-5">
+            <div className="rounded-xl border border-white/5 bg-black/15 px-3.5 py-3">
+              <p className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500">Currently selected</p>
+              <p className="mt-1 break-all font-mono text-xs text-neutral-300">{getEffectiveApiUrl()}</p>
+            </div>
+
+            <fieldset disabled={Boolean(busy)} className="space-y-4 disabled:opacity-60">
+              <legend className="mb-2 text-sm font-medium">Connect to</legend>
+              <div className="grid grid-cols-2 gap-2">
+                {(["default", "custom"] as const).map(option => (
+                  <button key={option} type="button" aria-pressed={mode === option} onClick={() => { setMode(option); clearResult(); }} className={`flex items-center gap-2 rounded-xl border px-3 py-3 text-sm transition-colors ${mode === option ? "border-[var(--mint)]/50 bg-[var(--mint)]/10 text-[var(--mint)]" : "border-white/10 text-neutral-400 hover:bg-white/5"}`}>
+                    {option === "default" ? <Monitor size={17} /> : <Globe size={17} />}
+                    {option === "default" ? "Default engine" : "Custom server"}
+                  </button>
+                ))}
               </div>
-            </div>
-            {isCustomActive && (
-              <button
-                type="button"
-                onClick={handleResetDefault}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 transition-colors text-xs self-start sm:self-auto shrink-0 font-medium"
-              >
-                <RotateCcw className="w-3 h-3" />
-                <span>Reset to Default</span>
-              </button>
-            )}
-          </div>
 
-          {/* Input & Test Controls */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <label className="font-medium text-neutral-200">
-                Server Endpoint URL (HTTP / HTTPS)
-              </label>
-              <span className="text-[11px] text-neutral-500">Leave blank to use default</span>
-            </div>
-
-            <div className="flex flex-col sm:flex-row gap-2">
-              <div className="relative flex-1 flex items-center min-w-0">
-                <Globe className="w-4 h-4 text-neutral-500 absolute left-3.5 pointer-events-none shrink-0" />
-                <input
-                  type="text"
-                  value={url}
-                  onChange={(e) => {
-                    testId.current += 1;
-                    setTesting(false);
-                    setUrl(e.target.value);
-                    setTestResult(null);
-                  }}
-                  placeholder="e.g. https://nas.example.com or http://192.168.1.50:8080"
-                  className="w-full pl-10 pr-3.5 py-2.5 text-xs sm:text-sm rounded-xl bg-neutral-900/90 border border-white/10 text-neutral-100 placeholder-neutral-500 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/50 font-mono"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={handleTest}
-                disabled={testing}
-                className="h-10 sm:h-auto px-4 py-2 text-xs font-medium rounded-xl bg-white/10 hover:bg-white/15 text-neutral-200 transition-all flex items-center justify-center gap-2 disabled:opacity-50 shrink-0 border border-white/5"
-              >
-                {testing ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
-                    <span>Pinging...</span>
-                  </>
-                ) : (
-                  <>
-                    <Wifi className="w-4 h-4 text-cyan-400" />
-                    <span>Test Ping</span>
-                  </>
-                )}
-              </button>
-            </div>
-
-            {/* Quick Presets */}
-            <div className="flex items-center gap-2 pt-1 flex-wrap text-[11px]">
-              <span className="text-neutral-500 flex items-center gap-1 shrink-0">
-                <Sparkles className="w-3 h-3 text-cyan-400" /> Presets:
-              </span>
-              <button
-                type="button"
-                onClick={() => setPreset("http://127.0.0.1:8080")}
-                className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-neutral-300 font-mono transition-colors"
-              >
-                http://127.0.0.1:8080
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreset("http://localhost:8080")}
-                className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-neutral-300 font-mono transition-colors"
-              >
-                http://localhost:8080
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreset("")}
-                className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-neutral-300 transition-colors"
-              >
-                Same-Origin (/api)
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 text-xs">
-            <label>Web username<input autoComplete="username" value={username} onChange={e => { setUsername(e.target.value); testId.current += 1; setTesting(false); }} className="w-full p-2 mt-1 rounded bg-neutral-900" /></label>
-            <label>Web password<input type="password" autoComplete="current-password" value={password} onChange={e => { setPassword(e.target.value); testId.current += 1; setTesting(false); }} className="w-full p-2 mt-1 rounded bg-neutral-900" /></label>
-            <p className="col-span-2 text-neutral-400">Credentials are exchanged for a session token kept only in this tab. Remote connections require HTTPS.</p>
-          </div>
-
-          {/* Test Connection Results Card */}
-          {testResult && (
-            <div
-              className={`p-4 rounded-xl border text-xs space-y-3 animate-in fade-in duration-200 ${
-                testResult.ok
-                  ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-300"
-                  : "bg-rose-500/10 border-rose-500/20 text-rose-300"
-              }`}
-            >
-              <div className="flex items-center justify-between font-semibold text-sm">
-                <div className="flex items-center gap-2">
-                  {testResult.ok ? (
-                    <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-                  ) : (
-                    <AlertCircle className="w-5 h-5 text-rose-400 shrink-0" />
-                  )}
-                  <span>{testResult.statusText}</span>
+              {mode === "default" ? (
+                <div className="text-xs leading-relaxed text-neutral-400">
+                  <p>Use the engine configured for this dashboard.</p>
+                  <p className="mt-1 break-all font-mono text-neutral-300">{getDefaultApiUrl()}</p>
                 </div>
-                {testResult.latencyMs !== undefined && (
-                  <span className="font-mono text-xs px-2 py-0.5 rounded bg-black/30 border border-white/5">
-                    {testResult.latencyMs} ms
-                  </span>
-                )}
-              </div>
-
-              {testResult.error && (
-                <p className="text-xs text-rose-300/90 leading-relaxed break-words bg-black/30 p-2.5 rounded-lg">
-                  {testResult.error}
-                </p>
-              )}
-
-              {testResult.ok && testResult.stats && (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-emerald-500/20 text-neutral-200">
-                  <div className="p-2 rounded-lg bg-black/30 border border-white/5 flex flex-col">
-                    <span className="text-[10px] text-neutral-400 font-medium">STATUS</span>
-                    <span className="text-xs font-semibold text-emerald-400 uppercase mt-0.5">
-                      {testResult.stats.status}
-                    </span>
-                  </div>
-                  <div className="p-2 rounded-lg bg-black/30 border border-white/5 flex flex-col">
-                    <span className="text-[10px] text-neutral-400 font-medium flex items-center gap-1">
-                      <HardDrive className="w-3 h-3 text-cyan-400" /> STORAGE
-                    </span>
-                    <span className="text-xs font-semibold font-mono mt-0.5">
-                      {formatBytes(testResult.stats.storage.total_bytes)}
-                    </span>
-                  </div>
-                  <div className="p-2 rounded-lg bg-black/30 border border-white/5 flex flex-col">
-                    <span className="text-[10px] text-neutral-400 font-medium flex items-center gap-1">
-                      <Layers className="w-3 h-3 text-emerald-400" /> FILES & CHUNKS
-                    </span>
-                    <span className="text-xs font-semibold font-mono mt-0.5">
-                      {testResult.stats.storage.total_files} files ({testResult.stats.storage.total_chunks} chunks)
-                    </span>
-                  </div>
+              ) : (
+                <div>
+                  <label htmlFor="server-endpoint" className="mb-2 block text-xs font-medium text-neutral-300">Engine URL</label>
+                  <input id="server-endpoint" type="text" inputMode="url" autoComplete="url" autoCapitalize="none" spellCheck={false} value={url} onChange={e => { setUrl(e.target.value); clearResult(); }} placeholder="https://nas.example.com" aria-invalid={Boolean(urlError)} aria-describedby="server-url-help" className={`${inputClass} font-mono`} />
+                  <p id="server-url-help" className={`mt-2 text-xs leading-relaxed ${urlError && target ? "text-rose-300" : "text-neutral-500"}`}>{urlError && target ? urlError : "Enter the engine address, not the /api or /webdav endpoint."}</p>
+                  <button type="button" onClick={() => { setUrl("http://127.0.0.1:8080"); clearResult(); }} className="mt-1 text-xs text-[var(--mint)] hover:underline">Use local engine · 127.0.0.1:8080</button>
                 </div>
               )}
-            </div>
-          )}
 
-          {/* CORS & Remote Server Notice */}
-          <div className="p-3.5 rounded-xl bg-neutral-950/50 border border-white/5 flex items-start gap-3 text-xs text-neutral-400 leading-relaxed">
-            <ShieldAlert className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
-            <div className="break-words min-w-0">
-              <span className="text-neutral-200 font-medium">Remote Server CORS Configuration: </span>
-              Ensure your remote server&apos;s <code className="text-cyan-300 font-mono">.env</code> permits this frontend domain in <code className="text-cyan-300 font-mono">CORS_ORIGINS</code> (e.g. <code className="text-neutral-300 font-mono">{`["http://localhost:3000", "https://yourdomain.com"]`}</code>).
-            </div>
-          </div>
-
-          {/* Action Buttons Footer */}
-          <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-white/5 shrink-0">
-            <button
-              type="button"
-              onClick={handleResetDefault}
-              className="text-xs text-neutral-400 hover:text-white transition-colors text-center sm:text-left py-1 sm:py-0"
-            >
-              Use Default ({isDefaultLocal ? "Local" : "Cloud"})
-            </button>
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={onClose}
-                className="flex-1 sm:flex-none px-4 py-2 rounded-xl text-xs font-medium text-neutral-400 hover:text-neutral-200 hover:bg-white/5 transition-colors text-center"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={savedSuccess || testing}
-                className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-5 py-2 rounded-xl text-xs font-medium text-black bg-gradient-to-r from-cyan-400 to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 disabled:opacity-50 transition-all shadow-[0_0_15px_rgba(6,182,212,0.3)] font-semibold"
-              >
-                {savedSuccess ? (
-                  <>
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>Connected!</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Save & Connect</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </>
+              <div className="rounded-xl border border-white/10 p-3.5">
+                <label className="flex cursor-pointer items-center gap-3">
+                  <ShieldCheck size={18} className="shrink-0 text-neutral-400" />
+                  <span className="flex-1 text-sm">Sign in to this engine<span className="mt-0.5 block text-xs text-neutral-500">Only needed when web authentication is enabled.</span></span>
+                  <input type="checkbox" checked={authEnabled} onChange={e => { setAuthEnabled(e.target.checked); setPassword(""); setShowPassword(false); clearResult(); }} aria-controls="server-credentials" className="h-4 min-h-4! w-4 shrink-0 accent-[var(--mint)]" />
+                </label>
+                {authEnabled && (
+                  <div id="server-credentials" className="mt-4 space-y-3 border-t border-white/5 pt-4">
+                    <div><label htmlFor="server-username" className="mb-1.5 block text-xs text-neutral-300">Web username</label><input id="server-username" autoComplete="username" value={username} onChange={e => { setUsername(e.target.value); clearResult(); }} className={inputClass} /></div>
+                    <div>
+                      <label htmlFor="server-password" className="mb-1.5 block text-xs text-neutral-300">Web password</label>
+                      <div className="relative"><input id="server-password" type={showPassword ? "text" : "password"} autoComplete="current-password" value={password} onChange={e => { setPassword(e.target.value); clearResult(); }} className={`${inputClass} pr-12`} /><button type="button" aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword} onClick={() => setShowPassword(value => !value)} className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-neutral-400 hover:text-white">{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></div>
+                    </div>
+                    <p className="text-xs leading-relaxed text-neutral-500">Your session stays in this tab. Remote sign-in requires HTTPS.</p>
+                  </div>
                 )}
-              </button>
+              </div>
+            </fieldset>
+
+            {insecureRemote && <p className="flex items-start gap-2 rounded-xl border border-amber-400/20 bg-amber-400/5 p-3 text-xs leading-relaxed text-amber-200"><AlertCircle size={16} className="shrink-0 mt-0.5" />This remote address uses HTTP. Use HTTPS and enable web authentication before exposing your files remotely.</p>}
+
+            <div aria-live="polite" aria-atomic="true">
+              {busy && <p role="status" className="flex items-center gap-2 text-sm text-[var(--mint)]"><Loader2 size={17} className="animate-spin" />{busy === "test" ? "Checking engine connection…" : "Verifying and connecting…"}</p>}
+              {result && <div className={`rounded-xl border p-3.5 text-sm ${result.ok ? "border-[var(--mint)]/25 bg-[var(--mint)]/5" : "border-rose-400/25 bg-rose-400/5"}`}>
+                <div className="flex items-center gap-2"><span className={result.ok ? "text-[var(--mint)]" : "text-rose-300"}>{result.ok ? <CheckCircle2 size={18} /> : <AlertCircle size={18} />}</span><p className="flex-1 font-medium">{result.statusText}</p>{result.latencyMs !== undefined && <span className="text-xs font-mono text-neutral-400">{result.latencyMs} ms</span>}</div>
+                {result.error && <p className="mt-2 break-words text-xs leading-relaxed text-rose-200">{result.error === "Login required" ? "This engine requires a login. Enter your web credentials above, then try again." : result.error}</p>}
+                {result.ok && result.stats && <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-white/5 pt-3 text-xs text-neutral-400"><span>{formatBytes(result.stats.storage.total_bytes)} stored</span><span>{result.stats.storage.total_files} files</span><span>Storage: {result.stats.status}</span></div>}
+                {result.ok && <p className="mt-2 text-xs text-neutral-400">Ready to connect. Your current server hasn’t changed yet.</p>}
+              </div>}
             </div>
+
+            <details className="group text-xs text-neutral-400">
+              <summary className="flex items-center justify-between gap-2 rounded-lg font-medium hover:text-neutral-200">Trouble connecting?<ChevronDown size={15} className="transition-transform group-open:rotate-180" /></summary>
+              <div className="mt-2 space-y-2 rounded-xl bg-black/15 p-3.5 leading-relaxed">
+                <p>Check that the engine is running and the address is reachable from this browser. HTTPS dashboards cannot connect to HTTP engines.</p>
+                <p>For a separate server, allow this dashboard’s origin in the engine’s <code className="text-neutral-200">CORS_ORIGINS</code>:</p>
+                <code className="block break-all rounded-lg bg-black/20 p-2 text-[var(--mint)]">{JSON.stringify([window.location.origin])}</code>
+                <p>For sign-in, use WEB_USERNAME and WEB_PASSWORD, not your WebDAV credentials.</p>
+              </div>
+            </details>
           </div>
+
+          <footer className="shrink-0 border-t border-white/10 bg-black/10 px-5 py-4 sm:px-6">
+            <p className="mb-3 text-xs text-neutral-500">{credentialError || (mode === "custom" && !target ? urlError : "Your current server stays active until connection succeeds.")}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={onClose} className="rounded-xl px-3 py-2 text-xs text-neutral-400 hover:bg-white/5 hover:text-white">Cancel</button>
+              <div className="flex flex-1 justify-end gap-2 min-w-0">
+                <button type="button" onClick={() => void run("test")} disabled={Boolean(busy || urlError || credentialError)} className="secondary-button px-3! sm:px-4! disabled:opacity-40"><Wifi size={16} />{busy === "test" ? "Checking…" : "Test connection"}</button>
+                <button type="submit" disabled={Boolean(busy || urlError || credentialError)} className="primary-button px-3! sm:px-4! disabled:opacity-40">{busy === "connect" ? <Loader2 size={16} className="animate-spin" /> : <ArrowRight size={16} />}{busy === "connect" ? "Connecting…" : "Connect"}</button>
+              </div>
+            </div>
+          </footer>
         </form>
       </div>
-    </div>
+    </div>, document.body
   );
-
-  return createPortal(modalContent, document.body);
 }

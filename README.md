@@ -46,7 +46,7 @@ bun install
 bun run dev
 ```
 
-Open `http://localhost:3000`, select the server connection control, and log in with `WEB_USERNAME` / `WEB_PASSWORD`. Sessions are tab-local and scoped to the server; log in again after expiry, engine restart, or changing credentials.
+Open `http://localhost:3000`; dashboard authentication is disabled by default for local use. To enable it, set `WEB_AUTH_ENABLED=true` and configure `WEB_USERNAME` / `WEB_PASSWORD`, then log in using the server connection control. Sessions are tab-local and scoped to the server; log in again after expiry, engine restart, or changing credentials.
 
 Development proxies `/api` to `http://127.0.0.1:8080`. For a different backend, configure `NEXT_PUBLIC_API_URL` and allow the exact dashboard origin in `CORS_ORIGINS`. `BACKEND_URL` can separately configure the Next.js API proxy; when using that alone, specify the actual backend URL in the dashboard before copying Finder's URL.
 
@@ -67,7 +67,7 @@ Use Finder → Connect to Server (`Cmd+K`) → `http://127.0.0.1:8080/webdav`, w
 
 ### Remote access
 
-Keep authentication enabled, set unique credentials, terminate HTTPS at a trusted reverse proxy, and configure exact CORS origins. Remote dashboard login refuses plain HTTP, including LAN `.local` names. Forward WebDAV methods and its `Destination` header correctly. Do not publicly expose an unauthenticated engine through the frontend's proxy. The minimal `/api/system/health` readiness endpoint is public; files, stats, and mutations are protected.
+Enable authentication with `WEB_AUTH_ENABLED=true`, set unique credentials, terminate HTTPS at a trusted reverse proxy, and configure exact CORS origins. Remote dashboard login refuses plain HTTP, including LAN `.local` names. Forward WebDAV methods and its `Destination` header correctly. Do not publicly expose an unauthenticated engine through the frontend's proxy. The minimal `/api/system/health` readiness endpoint is always public; files, stats, and mutations are protected when authentication is enabled.
 
 ## Existing-vault upgrade: preserve data first
 

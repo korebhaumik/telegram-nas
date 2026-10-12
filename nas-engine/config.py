@@ -37,8 +37,8 @@ class Settings(BaseSettings):
     ]
     CORS_ORIGIN_REGEX: Optional[str] = None
 
-    # Web Auth
-    WEB_AUTH_ENABLED: bool = True
+    # Web Auth (opt in for remote access)
+    WEB_AUTH_ENABLED: bool = False
     WEB_USERNAME: str = "admin"
     WEB_PASSWORD: str = "adminpassword"
 
