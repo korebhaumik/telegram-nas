@@ -256,6 +256,31 @@ class TelegramStorageClient:
                     raise TelegramAPIError("download", None, "Chunk download failed") from exc
                 await asyncio.sleep(2 ** attempt)
 
+    async def call(self, endpoint: str, **params) -> dict:
+        """Calls a Bot API method with JSON parameters and returns its result."""
+        return (await self._execute_request("POST", endpoint, json=params))["result"]
+
+    async def download_file_to(self, file_id: str, destination, max_bytes: int) -> int:
+        """Streams a Telegram file into a writable binary object without buffering it in memory."""
+        info = await self.call("getFile", file_id=file_id)
+        if info.get("file_size") and info["file_size"] > max_bytes:
+            raise ValueError("Attachment exceeds the download size limit")
+        url = f"{self.base_url}/file/bot{self.token}/{info['file_path']}"
+        client = await self.get_client()
+        written = 0
+        try:
+            async with client.stream("GET", url) as resp:
+                resp.raise_for_status()
+                async for piece in resp.aiter_raw():
+                    written += len(piece)
+                    if written > max_bytes:
+                        raise ValueError("Attachment exceeds the download size limit")
+                    destination.write(piece)
+        except (httpx.RequestError, httpx.HTTPStatusError) as exc:
+            # Never surface the URL: it contains the bot token.
+            raise TelegramAPIError("download", None, "Attachment download failed") from exc
+        return written
+
     async def delete_blob(self, file_id: str, message_id: Optional[int]) -> bool:
         if self.mock_mode:
             (self._mock_storage_dir / f"{file_id}.bin").unlink(missing_ok=True)

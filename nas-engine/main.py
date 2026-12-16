@@ -102,7 +102,6 @@ bot_polling_task = None
 async def engine_lifespan(app: FastAPI):
     global sync_daemon_task, bot_polling_task
     bot = None
-    dp = None
 
     if settings.SERVER_HOST not in ("127.0.0.1", "localhost", "::1") and not settings.WEB_AUTH_ENABLED:
         raise RuntimeError("Network exposure requires web authentication")
@@ -181,12 +180,10 @@ async def engine_lifespan(app: FastAPI):
         logger.warning("Telegram health check encountered an issue: %s", e)
 
     if telegram_online and settings.bot_enabled:
-        # Imported lazily: aiogram costs ~130 MB resident even when unused.
-        from telegram_driver.bot import create_bot_dispatcher
-        bot, dp = create_bot_dispatcher()
-        if bot:
-            logger.info("Starting Telegram Bot Polling...")
-            bot_polling_task = asyncio.create_task(dp.start_polling(bot, handle_signals=False))
+        from telegram_driver.bot import NasBot
+        bot = NasBot()
+        logger.info("Starting Telegram Bot Polling...")
+        bot_polling_task = asyncio.create_task(bot.run())
     elif not telegram_online:
         logger.warning("Telegram Bot Polling skipped due to unverified Telegram credentials.")
 
@@ -238,14 +235,6 @@ async def engine_lifespan(app: FastAPI):
         except Exception as e:
             logger.warning("Error stopping WebDAV server: %s", e)
 
-    # Stop Telegram Bot polling
-    if bot and dp:
-        try:
-            logger.info("Stopping Telegram Bot polling...")
-            await asyncio.wait_for(dp.stop_polling(), timeout=2.0)
-        except Exception as e:
-            logger.warning("Error stopping Telegram Bot polling: %s", e)
-
     # Cancel & await background polling task
     if bot_polling_task and not bot_polling_task.done():
         bot_polling_task.cancel()
@@ -254,12 +243,13 @@ async def engine_lifespan(app: FastAPI):
         except (asyncio.CancelledError, asyncio.TimeoutError):
             pass
 
-    # Close Telegram Bot HTTP session
+    # Cancel in-flight bot handlers and close the bot's HTTP client
     if bot:
         try:
-            await asyncio.wait_for(bot.session.close(), timeout=2.0)
+            logger.info("Stopping Telegram Bot polling...")
+            await asyncio.wait_for(bot.stop(), timeout=2.0)
         except Exception as e:
-            logger.warning("Error closing bot session: %s", e)
+            logger.warning("Error stopping Telegram Bot: %s", e)
 
     # Cancel & await local sync daemon
     if sync_daemon_task and not sync_daemon_task.done():
