@@ -82,6 +82,12 @@ class Settings(BaseSettings):
                 "channel_id": self.TELEGRAM_CHANNEL_ID}
 
     @property
+    def bot_enabled(self) -> bool:
+        """Cheap check so aiogram (~130 MB resident) is only imported when the bot can run."""
+        return bool(not self.TELEGRAM_MOCK_MODE and self.TELEGRAM_ADMIN_USER_ID and self.TELEGRAM_BOT_TOKEN
+                    and self.TELEGRAM_BOT_TOKEN != "placeholder_token")
+
+    @property
     def chunk_size_bytes(self) -> int:
         # 19 MiB plus GCM tag is below the hosted Bot API's 20 MB download limit.
         clamped_mb = max(1, min(19, self.CHUNK_SIZE_MB))

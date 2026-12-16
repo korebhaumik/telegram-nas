@@ -117,7 +117,7 @@ async def handle_direct_file_upload(message: types.Message, bot: Bot):
 
 def create_bot_dispatcher():
     dp = Dispatcher()
-    if settings.TELEGRAM_MOCK_MODE or not settings.TELEGRAM_ADMIN_USER_ID or not settings.TELEGRAM_BOT_TOKEN or settings.TELEGRAM_BOT_TOKEN == "placeholder_token":
+    if not settings.bot_enabled:
         return None, dp
     bot = Bot(token=settings.TELEGRAM_BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     commands = Router()

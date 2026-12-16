@@ -81,6 +81,7 @@ class UploadService:
                     job.manifest = json.dumps(manifest)
                     await session.commit()
                 await self.cache.put_chunk(file_id, chunk.encrypted_data)
+                chunk.encrypted_data = None  # Free ~19 MiB before the next chunk is read.
                 size += chunk.plaintext_size
             return await self.publish(job_id, manifest, size, chunker.last_async_overall_hash)
         except BaseException:
@@ -246,9 +247,14 @@ class UploadService:
             if data is None:
                 data = await self.tg.download_chunk(chunk.tg_file_id)
             try:
-                plain = self.crypto.decrypt_chunk(data, chunk.iv, key=key)
-                if len(data) != chunk.encrypted_size or len(plain) != chunk.plaintext_size or hashlib.sha256(plain).hexdigest() != chunk.sha256_hash:
-                    raise ValueError("Chunk size or hash mismatch")
+                def open_chunk(payload):
+                    if len(payload) != chunk.encrypted_size:
+                        raise ValueError("Chunk size mismatch")
+                    plain = self.crypto.decrypt_chunk(payload, chunk.iv, key=key)
+                    if len(plain) != chunk.plaintext_size or hashlib.sha256(plain).hexdigest() != chunk.sha256_hash:
+                        raise ValueError("Chunk size or hash mismatch")
+                    return plain
+                plain = await asyncio.to_thread(open_chunk, data)
                 if not cached:
                     await self.cache.put_chunk(chunk.tg_file_id, data)
                 return plain

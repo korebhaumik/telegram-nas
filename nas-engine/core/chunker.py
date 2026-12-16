@@ -78,23 +78,26 @@ class FileChunker:
             if not raw_chunk:
                 break
 
-            overall_hasher.update(raw_chunk)
-            chunk_hasher = hashlib.sha256(raw_chunk)
+            def seal(data):
+                # Hashing and encryption both stay off the event loop on low-vCPU hosts.
+                overall_hasher.update(data)
+                return hashlib.sha256(data).hexdigest(), *self.crypto_engine.encrypt_chunk(data, key=file_key)
 
-            # Offload CPU-bound encryption to thread pool to preserve event loop on 0.2 vCPU
-            encrypted_payload, iv, tag = await asyncio.to_thread(
-                self.crypto_engine.encrypt_chunk, raw_chunk, key=file_key
-            )
+            chunk_hash, encrypted_payload, iv, tag = await asyncio.to_thread(seal, raw_chunk)
+            plaintext_size = len(raw_chunk)
+            # Release the plaintext before the next read so only one copy is resident.
+            del raw_chunk
 
             yield PreparedChunk(
                 chunk_index=chunk_idx,
-                plaintext_size=len(raw_chunk),
+                plaintext_size=plaintext_size,
                 encrypted_size=len(encrypted_payload),
                 iv=iv,
                 tag=tag,
                 encrypted_data=encrypted_payload,
-                sha256_hash=chunk_hasher.hexdigest(),
+                sha256_hash=chunk_hash,
             )
+            del encrypted_payload
             chunk_idx += 1
 
         self.last_async_overall_hash = overall_hasher.hexdigest()
