@@ -83,7 +83,7 @@ class Settings(BaseSettings):
 
     @property
     def bot_enabled(self) -> bool:
-        """Cheap check so aiogram (~130 MB resident) is only imported when the bot can run."""
+        """Whether the admin bot should poll for updates."""
         return bool(not self.TELEGRAM_MOCK_MODE and self.TELEGRAM_ADMIN_USER_ID and self.TELEGRAM_BOT_TOKEN
                     and self.TELEGRAM_BOT_TOKEN != "placeholder_token")
 
