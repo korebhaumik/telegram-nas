@@ -227,7 +227,7 @@ class TelegramStorageClient:
 
     async def download_chunk(self, file_id: str) -> bytes:
         """
-        Downloads a chunk from Telegram by file_id.
+        Downloads a chunk from Telegram by file_id (a bytes-like object).
         """
         if self.mock_mode:
             dest = self._mock_storage_dir / f"{file_id}.bin"
@@ -244,9 +244,13 @@ class TelegramStorageClient:
         client = await self.get_client()
         for attempt in range(5):
             try:
-                resp = await client.get(download_url)
-                resp.raise_for_status()
-                return resp.content
+                # One growing buffer; resp.content would briefly hold the body twice.
+                body = bytearray()
+                async with client.stream("GET", download_url) as resp:
+                    resp.raise_for_status()
+                    async for piece in resp.aiter_raw():
+                        body += piece
+                return body
             except (httpx.RequestError, httpx.HTTPStatusError) as exc:
                 if attempt == 4:
                     raise TelegramAPIError("download", None, "Chunk download failed") from exc

@@ -42,6 +42,7 @@ class MoveRequest(BaseModel):
     target_dir_id: int
 
 
+STREAM_PIECE_BYTES = 1024 * 1024
 OS_METADATA_FILES = {".DS_Store", ".localized", "Thumbs.db", "desktop.ini"}
 
 
@@ -198,18 +199,23 @@ async def _send_open_file(node, lease_id, reader, request, inline):
             ranges.append((chunk, max(0, start-offset), min(chunk.plaintext_size-1, end-offset)))
         offset += chunk.plaintext_size
     # Catch the first storage/integrity failure before committing response headers.
-    first = await reader.read_chunk(ranges[0][0], key) if ranges and request.method != "HEAD" else None
+    prefetched = [await reader.read_chunk(ranges[0][0], key)] if ranges and request.method != "HEAD" else []
     async def stream():
         import hashlib
         digest = hashlib.sha256()
         try:
             for index, (chunk, lo, hi) in enumerate(ranges):
-                data = first if index == 0 else await reader.read_chunk(chunk, key)
+                data = prefetched.pop() if index == 0 else await reader.read_chunk(chunk, key)
                 if not selected:
                     digest.update(data)
                     if index == len(ranges)-1 and node.sha256_hash and digest.hexdigest() != node.sha256_hash:
                         raise VFSError("Overall file integrity verification failed", 422)
-                yield data[lo:hi+1]
+                # Send bounded pieces instead of copying the whole slice of a 19 MiB chunk.
+                view = memoryview(data)
+                for position in range(lo, hi + 1, STREAM_PIECE_BYTES):
+                    yield bytes(view[position:min(hi + 1, position + STREAM_PIECE_BYTES)])
+                view.release()
+                del data, view
         finally:
             await asyncio.shield(reader.close_read(lease_id))
     if request.method == "HEAD":

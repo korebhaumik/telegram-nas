@@ -6,6 +6,11 @@ import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from core.memory import tune_allocator, release_free_memory
+
+# Before the heavy imports and first large buffers, so they follow the tuned policy.
+tune_allocator()
+
 import uvicorn
 from fastapi import FastAPI, Depends, Request, HTTPException
 from fastapi.responses import JSONResponse
@@ -24,7 +29,6 @@ from config import settings
 from database.session import init_db, close_db, async_session_factory
 from api.routes_files import router as files_router
 from api.routes_system import router as system_router
-from telegram_driver.bot import create_bot_dispatcher
 from telegram_driver.client import TelegramStorageClient, TelegramAuthError, TelegramAPIError
 from watcher.sync_daemon import LocalSyncDaemon
 from webdav_server.provider import get_webdav_app, start_webdav_server, stop_webdav_server, set_async_loop, close_providers
@@ -176,12 +180,14 @@ async def engine_lifespan(app: FastAPI):
     except Exception as e:
         logger.warning("Telegram health check encountered an issue: %s", e)
 
-    if telegram_online:
+    if telegram_online and settings.bot_enabled:
+        # Imported lazily: aiogram costs ~130 MB resident even when unused.
+        from telegram_driver.bot import create_bot_dispatcher
         bot, dp = create_bot_dispatcher()
         if bot:
             logger.info("Starting Telegram Bot Polling...")
             bot_polling_task = asyncio.create_task(dp.start_polling(bot, handle_signals=False))
-    else:
+    elif not telegram_online:
         logger.warning("Telegram Bot Polling skipped due to unverified Telegram credentials.")
 
     app.state.telegram_online = telegram_online
@@ -204,6 +210,7 @@ async def engine_lifespan(app: FastAPI):
             except Exception as exc:
                 logger.warning("Maintenance failed: %s", exc)
                 app.state.maintenance_error = type(exc).__name__
+            release_free_memory()
             await asyncio.sleep(60)
     maintenance_task = asyncio.create_task(maintain())
     logger.info("Telegram-NAS API ready (Telegram available: %s)", telegram_online)

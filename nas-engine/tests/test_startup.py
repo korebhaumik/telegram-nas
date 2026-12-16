@@ -48,3 +48,12 @@ async def test_corrupt_key_does_not_bypass_password_policy(vault, monkeypatch):
         await session.commit()
     monkeypatch.setattr(settings, "DATABASE_URL", str(vault.engine.url))
     assert not existing_vault_unlocks(vault.crypto, settings)
+
+
+def test_engine_import_skips_aiogram_when_bot_disabled():
+    # aiogram costs ~130 MB resident; small hosts must not pay for an unused bot.
+    import os, subprocess, sys
+    from pathlib import Path
+    code = "import sys, main; assert 'aiogram' not in sys.modules, 'aiogram imported eagerly'"
+    env = dict(os.environ, TELEGRAM_ADMIN_USER_ID="")
+    subprocess.run([sys.executable, "-c", code], check=True, env=env, cwd=Path(__file__).resolve().parents[1])
