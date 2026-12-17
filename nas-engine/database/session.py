@@ -19,13 +19,25 @@ engine = create_async_engine(
     future=True,
 )
 
+def configure_sqlite_connection(connection):
+    """Per-connection SQLite settings.
+
+    WAL lets readers (listings, downloads, backups) run while an upload commits.
+    The mode is persistent, so an existing rollback-journal vault converts in
+    place on first open. synchronous stays at its FULL default so a committed
+    upload survives power loss, not just a process crash.
+    """
+    cursor = connection.cursor()
+    cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.execute("PRAGMA busy_timeout=10000")
+    cursor.execute("PRAGMA journal_mode=WAL")
+    cursor.close()
+
+
 @event.listens_for(engine.sync_engine, "connect")
 def configure_sqlite(connection, _):
     if engine.dialect.name == "sqlite":
-        cursor = connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.execute("PRAGMA busy_timeout=10000")
-        cursor.close()
+        configure_sqlite_connection(connection)
 
 
 async_session_factory = async_sessionmaker(

@@ -71,7 +71,7 @@ Enable authentication with `WEB_AUTH_ENABLED=true`, set unique credentials, term
 
 ## Existing-vault upgrade: preserve data first
 
-1. Stop the engine. Copy the **entire vault**, database, original salt file, crypto settings, and cache to independent storage. Protect the master password and retain the original bot identity/channel.
+1. Stop the engine. Copy the **entire vault**, database, original salt file, crypto settings, and cache to independent storage. The database runs in SQLite WAL mode: a clean stop folds `telegram_nas.db-wal` back into the database, but if those `-wal`/`-shm` files exist, copy them together with it. Protect the master password and retain the original bot identity/channel.
 2. Configure strong dashboard/WebDAV credentials. Do **not** change the master password, salt, encryption mode, or KDF iterations on an existing vault.
 3. Legacy databases with remote chunks require verification of their original bot/channel, then `CONFIRM_LEGACY_STORAGE_IDENTITY=true` for the one-time binding. Subsequent identity changes are rejected to prevent deleting unrelated channel messages. Remove that flag after upgrading.
 4. Run the offline audit before restarting:
