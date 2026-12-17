@@ -295,19 +295,21 @@ class TelegramStorageClient:
             path = self._mock_storage_dir / f"{file_id}.bin"
             if not path.exists():
                 raise FileNotFoundError(f"Mock chunk {file_id} not found on disk")
-            with open(path, "rb") as source:
-                source.seek(start)
-                remaining = end - start + 1
-                while remaining > 0:
-                    piece = await asyncio.to_thread(source.read, min(piece_bytes, remaining))
-                    if not piece:
-                        return
-                    remaining -= len(piece)
-                    yield piece
+            async for piece in self._read_file_range(path, start, end, piece_bytes):
+                yield piece
             return
 
         file_info = await self._execute_request("POST", "getFile", json={"file_id": file_id})
-        url = f"{self.base_url}/file/bot{self.token}/{file_info['result']['file_path']}"
+        file_path = file_info["result"]["file_path"]
+        if file_path.startswith("/"):
+            # Self-hosted `telegram-bot-api --local`: seek within its data directory.
+            try:
+                async for piece in self._read_file_range(self._local_path(file_path), start, end, piece_bytes):
+                    yield piece
+            except OSError as exc:
+                raise TelegramAPIError("download", None, "Local Bot API file could not be read") from exc
+            return
+        url = f"{self.base_url}/file/bot{self.token}/{file_path}"
         client = await self.get_client()
         try:
             async with client.stream("GET", url, headers={"Range": f"bytes={start}-{end}"}) as resp:
@@ -358,7 +360,7 @@ class TelegramStorageClient:
         return written
 
     @staticmethod
-    def _copy_local_file(file_path, destination, max_bytes):
+    def _local_path(file_path):
         root = settings.TELEGRAM_LOCAL_FILES_DIR
         if not root:
             raise TelegramAPIError("download", None, "Bot API returned a local file path; set TELEGRAM_LOCAL_FILES_DIR")
@@ -366,6 +368,23 @@ class TelegramStorageClient:
         source = Path(file_path).resolve()
         if not source.is_relative_to(root_path):
             raise TelegramAPIError("download", None, "Bot API file path is outside TELEGRAM_LOCAL_FILES_DIR")
+        return source
+
+    @staticmethod
+    async def _read_file_range(path, start, end, piece_bytes):
+        with open(path, "rb") as source:
+            source.seek(start)
+            remaining = end - start + 1
+            while remaining > 0:
+                piece = await asyncio.to_thread(source.read, min(piece_bytes, remaining))
+                if not piece:
+                    return
+                remaining -= len(piece)
+                yield piece
+
+    @classmethod
+    def _copy_local_file(cls, file_path, destination, max_bytes):
+        source = cls._local_path(file_path)
         written = 0
         try:
             with open(source, "rb") as handle:

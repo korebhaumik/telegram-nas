@@ -265,3 +265,26 @@ async def test_sealed_bytearray_uploads_over_http():
         await client.close()
     length, body = received[0]
     assert int(length) == len(body) and bytes(payload) in body
+
+
+@pytest.mark.asyncio
+async def test_local_bot_api_ranges_seek_in_the_data_directory(tmp_path, monkeypatch):
+    from config import settings
+    from telegram_driver.client import TelegramStorageClient, TelegramAPIError
+    blob = os.urandom(5000)
+    (tmp_path / "documents").mkdir()
+    (tmp_path / "documents" / "file_1.bin").write_bytes(blob)
+    monkeypatch.setattr(settings, "TELEGRAM_LOCAL_FILES_DIR", str(tmp_path))
+    paths = [str(tmp_path / "documents" / "file_1.bin"), "/etc/hosts"]
+    def handler(request):
+        return httpx.Response(200, json={"ok": True, "result": {"file_path": paths.pop(0)}})
+    client = TelegramStorageClient(mock_mode=False)
+    client.mock_mode = False
+    client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    client._loop = asyncio.get_running_loop()
+    try:
+        assert b"".join([p async for p in client.stream_range("f", 1000, 1999, piece_bytes=300)]) == blob[1000:2000]
+        with pytest.raises(TelegramAPIError):  # Paths outside the data directory are refused.
+            [p async for p in client.stream_range("f", 0, 10)]
+    finally:
+        await client.close()
