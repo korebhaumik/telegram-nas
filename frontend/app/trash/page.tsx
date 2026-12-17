@@ -72,9 +72,9 @@ export default function TrashPage() {
           searchQuery={searchQuery} onSearchChange={setSearchQuery} viewMode={viewMode} onViewModeChange={setViewMode}
           onOpenNewFolderModal={() => {}} onFilesSelected={() => {}} isTrashView onOpenMobileSidebar={() => setMobileSidebarOpen(true)} />
         <main className="workspace-main">
-          <div className="section-heading"><h2>{searchQuery ? `Results for “${searchQuery}” in Trash` : "Deleted collection"}</h2><span>RECOVER / RELEASE</span></div>
-          {loading ? <div className="p-12 flex justify-center"><Loader2 className="animate-spin" /></div>
-            : error ? <div className="p-8 text-rose-300">{error}<button className="ml-4" onClick={() => void load()}>Retry</button></div>
+          <div className="section-heading"><h2>{searchQuery ? `Results for “${searchQuery}” in Trash` : folders.length ? folders[folders.length - 1].name : "Trash"}</h2>{!loading && !error && <span>{items.length ? `${items.length} item${items.length === 1 ? "" : "s"}` : "Empty"}</span>}</div>
+          {loading ? <div className="p-12 flex justify-center"><Loader2 className="w-7 h-7 text-cyan-400 animate-spin" /></div>
+            : error ? <div role="alert" className="mx-[18px] md:mx-8 p-4 rounded-2xl border border-rose-500/20 bg-rose-500/5 text-sm text-rose-300 flex flex-wrap items-center justify-between gap-3">{error}<button className="secondary-button" onClick={() => void load()}>Retry</button></div>
             : viewMode === "grid" ? <FileGrid {...props} /> : <FileRowList {...props} />}
         </main>
       </div>

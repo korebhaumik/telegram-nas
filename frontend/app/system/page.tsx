@@ -125,10 +125,10 @@ export default function SystemPage() {
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-xs font-medium text-indigo-300 shrink-0">
-              <Activity className="w-3.5 h-3.5 text-indigo-400" />
-              <span>System Telemetry</span>
-            </div>
+            <h2 className="flex items-center gap-2 text-sm font-medium text-neutral-100 shrink-0">
+              <Activity className="w-4 h-4 text-cyan-400" />
+              <span>System</span>
+            </h2>
           </div>
 
           <button
@@ -155,13 +155,13 @@ export default function SystemPage() {
             {/* Status Banner */}
           <div className="p-4 sm:p-6 rounded-2xl glass-card flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3 sm:gap-4">
-              <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.25)] shrink-0">
+              <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400 shadow-[0_0_20px_#a3efd022] shrink-0">
                 <ShieldCheck className="w-5 h-5 sm:w-6 sm:h-6" />
               </div>
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-sm sm:text-base font-semibold text-white">{loading ? "Checking vault…" : stats ? "Vault Engine" : "Unable to connect"}</h3>
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 whitespace-nowrap shrink-0">
+                  <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border whitespace-nowrap shrink-0 ${stats ? "bg-cyan-500/15 text-cyan-400 border-cyan-500/30" : "bg-rose-500/10 text-rose-300 border-rose-500/30"}`}>
                     {stats?.status.toUpperCase() || "OFFLINE"}
                   </span>
                 </div>
@@ -178,28 +178,28 @@ export default function SystemPage() {
           </div>
 
           {/* 4 Stats Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="stat-grid grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             {/* Total Storage Stored */}
-            <div className="p-4 sm:p-5 rounded-2xl glass-card space-y-2.5 sm:space-y-3">
+            <div className="stat-card p-4 sm:p-5 rounded-2xl glass-card space-y-2.5 sm:space-y-3">
               <div className="flex items-center justify-between text-neutral-400">
-                <span className="text-xs font-medium">Cloud Vault Stored</span>
+                <span className="text-xs font-medium">Stored in Telegram</span>
                 <HardDrive className="w-4 h-4 text-cyan-400" />
               </div>
-              <div className="text-2xl font-bold font-mono text-white">
+              <div className="text-xl sm:text-2xl font-semibold tabular-nums tracking-tight text-white">
                 {stats ? formatBytes(stats.storage.total_bytes) : "0 B"}
               </div>
               <p className="text-[11px] text-neutral-500">
-                Unlimited encrypted Telegram storage
+                Across your Telegram channel
               </p>
             </div>
 
             {/* Total Chunks */}
-            <div className="p-5 rounded-2xl glass-card space-y-3">
+            <div className="stat-card p-4 sm:p-5 rounded-2xl glass-card space-y-2.5 sm:space-y-3">
               <div className="flex items-center justify-between text-neutral-400">
-                <span className="text-xs font-medium">Encrypted Chunks</span>
-                <Layers className="w-4 h-4 text-emerald-400" />
+                <span className="text-xs font-medium">Encrypted chunks</span>
+                <Layers className="w-4 h-4 text-cyan-400" />
               </div>
-              <div className="text-2xl font-bold font-mono text-white">
+              <div className="text-xl sm:text-2xl font-semibold tabular-nums tracking-tight text-white">
                 {stats?.storage.total_chunks ?? 0}
               </div>
               <p className="text-[11px] text-neutral-500">
@@ -208,12 +208,12 @@ export default function SystemPage() {
             </div>
 
             {/* Total Files & Folders */}
-            <div className="p-5 rounded-2xl glass-card space-y-3">
+            <div className="stat-card p-4 sm:p-5 rounded-2xl glass-card space-y-2.5 sm:space-y-3">
               <div className="flex items-center justify-between text-neutral-400">
-                <span className="text-xs font-medium">Virtual Files</span>
-                <FolderTree className="w-4 h-4 text-amber-400" />
+                <span className="text-xs font-medium">Files</span>
+                <FolderTree className="w-4 h-4 text-cyan-400" />
               </div>
-              <div className="text-2xl font-bold font-mono text-white">
+              <div className="text-xl sm:text-2xl font-semibold tabular-nums tracking-tight text-white">
                 {stats?.storage.total_files ?? 0}
               </div>
               <p className="text-[11px] text-neutral-500">
@@ -222,12 +222,12 @@ export default function SystemPage() {
             </div>
 
             {/* Local Cache */}
-            <div className="p-5 rounded-2xl glass-card space-y-3">
+            <div className="stat-card p-4 sm:p-5 rounded-2xl glass-card space-y-2.5 sm:space-y-3">
               <div className="flex items-center justify-between text-neutral-400">
-                <span className="text-xs font-medium">SSD Cache</span>
-                <Cpu className="w-4 h-4 text-indigo-400" />
+                <span className="text-xs font-medium">Local cache</span>
+                <Cpu className="w-4 h-4 text-cyan-400" />
               </div>
-              <div className="text-2xl font-bold font-mono text-white">
+              <div className="text-xl sm:text-2xl font-semibold tabular-nums tracking-tight text-white">
                 {stats ? formatBytes(stats.cache.cached_bytes) : "0 B"}
               </div>
               <p className="text-[11px] text-neutral-500">
@@ -242,18 +242,18 @@ export default function SystemPage() {
             <div className="p-6 rounded-2xl glass-card space-y-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <h4 className="text-sm font-semibold text-white">Local Cache Management</h4>
+                  <h4 className="text-sm font-semibold text-white">Local cache</h4>
                   <p className="text-xs text-neutral-400 mt-0.5">
-                    Fast read cache stored locally on SSD for instant playback
+                    Recently read chunks kept on this server’s disk for fast reopening
                   </p>
                 </div>
                 <button
                   onClick={handleClearCache}
                   disabled={clearingCache}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium text-neutral-300 hover:text-white bg-neutral-900/80 hover:bg-rose-500/20 hover:text-rose-300 border border-white/5 transition-all"
+                  className="flex items-center gap-1.5 px-3 py-1.5 min-h-9 whitespace-nowrap shrink-0 rounded-xl text-xs font-medium text-neutral-300 bg-neutral-900/80 hover:bg-rose-500/15 hover:text-rose-300 border border-white/5 transition-all disabled:opacity-50"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  <span>{clearingCache ? "Clearing..." : "Clear Cache"}</span>
+                  <span>{clearingCache ? "Clearing…" : "Clear cache"}</span>
                 </button>
               </div>
 
@@ -266,19 +266,19 @@ export default function SystemPage() {
 
               <div className="p-4 rounded-xl bg-neutral-950/60 border border-white/5 space-y-2 text-xs">
                 <div className="flex justify-between text-neutral-400">
-                  <span>Cache Size:</span>
+                  <span>In use</span>
                   <span className="text-neutral-200 font-mono font-medium">
                     {stats ? formatBytes(stats.cache.cached_bytes) : "0 B"}
                   </span>
                 </div>
                 <div className="flex justify-between text-neutral-400">
-                  <span>Max Limit:</span>
+                  <span>Limit</span>
                   <span className="text-neutral-200 font-mono font-medium">
                     {stats ? formatBytes(stats.cache.max_cache_bytes) : "5 GB"}
                   </span>
                 </div>
                 <div className="flex justify-between text-neutral-400">
-                  <span>Cached Chunks:</span>
+                  <span>Chunks</span>
                   <span className="text-neutral-200 font-mono font-medium">
                     {stats?.cache.cached_chunks_count ?? 0}
                   </span>
@@ -289,22 +289,24 @@ export default function SystemPage() {
             {/* WebDAV & Finder Mount Card */}
             <div className="p-6 rounded-2xl glass-card space-y-4">
               <div>
-                <h4 className="text-sm font-semibold text-white">macOS Finder Mount (WebDAV)</h4>
+                <h4 className="text-sm font-semibold text-white">Finder mount (WebDAV)</h4>
                 <p className="text-xs text-neutral-400 mt-0.5">
-                  Mount as an external physical drive in macOS Finder with Cmd + K
+                  In Finder, press ⌘K and paste this URL to mount the vault as a drive
                 </p>
               </div>
 
               <div className="p-4 rounded-xl bg-neutral-950/60 border border-white/5 space-y-3">
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs text-neutral-400 shrink-0">Server URL:</span>
+                  <span className="text-xs text-neutral-400 shrink-0">URL</span>
                   <div className="flex items-center gap-2 min-w-0">
                     <code className="text-xs font-mono text-cyan-400 truncate max-w-[200px] sm:max-w-md" title={finderMountUrl}>
-                      {finderMountUrl}
+                      {finderMountUrl || "—"}
                     </code>
                     <button
                       onClick={copyWebDavUrl}
-                      className="p-1 rounded bg-white/5 text-neutral-400 hover:text-white shrink-0"
+                      disabled={!finderMountUrl}
+                      aria-label="Copy Finder mount URL"
+                      className="p-1 rounded bg-white/5 text-neutral-400 hover:text-white shrink-0 disabled:opacity-40"
                       title="Copy URL"
                     >
                       {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
@@ -313,10 +315,10 @@ export default function SystemPage() {
                 </div>
 
                 <div className="flex items-center justify-between text-xs text-neutral-400 pt-1 border-t border-white/5">
-                  <span>Status:</span>
-                  <span className="flex items-center gap-1.5 text-emerald-400 font-medium">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-                    {finderMountUrl ? "Enabled" : "Disabled / loopback-only / unavailable"}
+                  <span>Status</span>
+                  <span className={`flex items-center gap-1.5 font-medium ${finderMountUrl ? "text-emerald-400" : "text-neutral-400"}`}>
+                    <span className={`w-1.5 h-1.5 rounded-full ${finderMountUrl ? "bg-emerald-400" : "bg-neutral-500"}`}></span>
+                    {finderMountUrl ? "Enabled" : stats ? "Unavailable from here" : "Connecting…"}
                   </span>
                 </div>
               </div>
@@ -332,7 +334,7 @@ export default function SystemPage() {
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h4 className="text-sm font-semibold text-white leading-tight">Backend Server Connection</h4>
+                    <h4 className="text-sm font-semibold text-white leading-tight">Server connection</h4>
                     <button
                       type="button"
                       onClick={() => setIsConnectModalOpen(true)}
@@ -347,7 +349,7 @@ export default function SystemPage() {
                     </button>
                   </div>
                   <p className="text-[11px] sm:text-xs text-neutral-400 mt-1 sm:mt-0.5">
-                    Configure your remote VPS, home server, or local Telegram-NAS engine URL
+                    The Telegram-NAS engine this dashboard talks to
                   </p>
                 </div>
               </div>
@@ -358,19 +360,19 @@ export default function SystemPage() {
                 className="flex items-center justify-center gap-1.5 px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-medium text-neutral-200 hover:text-white bg-neutral-900/80 hover:bg-neutral-800 border border-white/10 transition-all shadow-sm w-full sm:w-auto shrink-0"
               >
                 <Settings2 className="w-3.5 h-3.5 text-cyan-400" />
-                <span>Configure Server</span>
+                <span>Change server</span>
               </button>
             </div>
 
             <div className="p-3.5 sm:p-4 rounded-xl bg-neutral-950/60 border border-white/5 grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 text-xs">
               <div className="flex flex-col gap-1 min-w-0">
-                <span className="text-neutral-400 text-[11px]">Active Endpoint:</span>
+                <span className="text-neutral-400 text-[11px]">Endpoint</span>
                 <code className="text-cyan-400 font-mono text-xs break-all">
                   {effectiveUrl || "http://127.0.0.1:8080"}
                 </code>
               </div>
               <div className="flex flex-col gap-1 min-w-0">
-                <span className="text-neutral-400 text-[11px]">Connection Mode:</span>
+                <span className="text-neutral-400 text-[11px]">Mode</span>
                 <span className="text-neutral-200 font-medium">
                   {customServerActive ? "Custom Remote Server (In-Browser)" : "Same-Origin / Local Engine Proxy"}
                 </span>

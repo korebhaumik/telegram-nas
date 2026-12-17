@@ -27,6 +27,14 @@ import { useUploadManager } from "@/hooks/useUploadManager";
 import { Loader2, WifiOff, Server, RefreshCw } from "lucide-react";
 import ServerConnectModal from "@/components/modals/ServerConnectModal";
 
+function summarizeItems(items: FileNode[]): string {
+  const folders = items.filter(item => item.is_directory).length;
+  const files = items.length - folders;
+  const part = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  if (!items.length) return "Empty";
+  return [folders && part(folders, "folder"), files && part(files, "file")].filter(Boolean).join(" · ");
+}
+
 export default function DashboardPage({ initialPath = "/" }: { initialPath?: string }) {
   const [currentPath, setCurrentPath] = useState(initialPath);
   const [items, setItems] = useState<FileNode[]>([]);
@@ -189,7 +197,7 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
         />
 
         <main className="workspace-main relative">
-          <div className="section-heading"><h2>{searchQuery ? `Results for “${searchQuery}”` : "Your collection"}</h2><span>{initialLoading || loadError ? "VAULT / EXPLORER" : `${items.length} items`}</span></div>
+          <div className="section-heading"><h2>{searchQuery ? `Results for “${searchQuery}”` : currentPath === "/" ? "My vault" : breadcrumbs[breadcrumbs.length - 1]?.name ?? currentPath.split("/").pop()}</h2>{!initialLoading && !loadError && <span>{summarizeItems(items)}</span>}</div>
           {/* Subtle navigation loading progress bar */}
           {isNavigating && (
             <div className="absolute top-0 left-0 right-0 h-0.5 z-30 bg-gradient-to-r from-cyan-400 via-emerald-400 to-indigo-500 animate-pulse pointer-events-none" />
@@ -197,34 +205,34 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
 
           {initialLoading ? (
             <div className="flex flex-col items-center justify-center h-full min-h-[300px]">
-              <Loader2 className="w-8 h-8 text-cyan-400 animate-spin mb-3" />
-              <p className="text-xs text-neutral-500 font-medium">Decrypting Vault Catalog...</p>
+              <Loader2 className="w-7 h-7 text-cyan-400 animate-spin mb-3" />
+              <p className="text-xs text-neutral-500 font-medium">Loading your vault…</p>
             </div>
           ) : loadError ? (
             <div className="flex flex-col items-center justify-center min-h-[400px] p-8 text-center select-none">
               <div className="w-14 h-14 rounded-2xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400 mb-4 shadow-lg shadow-rose-500/5">
                 <WifiOff className="w-7 h-7" />
               </div>
-              <h3 className="text-sm font-semibold text-white">
-                Unable to Connect to Telegram-NAS Backend
+              <h3 className="text-base font-semibold text-white tracking-tight">
+                Can’t reach your vault
               </h3>
-              <p className="text-xs text-neutral-400 mt-1.5 max-w-md leading-relaxed">
-                Could not reach the server at <code className="text-cyan-400 font-mono text-[11px] break-all">{getEffectiveApiUrl()}</code>.
-                Make sure your backend engine is running and CORS is configured, or point to your remote server.
+              <p className="text-xs text-neutral-400 mt-2 max-w-sm leading-relaxed">
+                No response from <code className="text-cyan-400 font-mono text-[11px] break-all">{getEffectiveApiUrl()}</code>.
+                Check that the engine is running and allows this site (CORS), or point the dashboard at another server.
               </p>
               <div className="flex flex-wrap justify-center items-center gap-3 mt-5">
                 <button
                   onClick={() => setIsConnectModalOpen(true)}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium text-black bg-gradient-to-r from-cyan-400 to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 transition-all shadow-md shadow-cyan-500/20"
+                  className="primary-button"
                 >
-                  <Server className="w-3.5 h-3.5" />
-                  <span>Configure Server URL</span>
+                  <Server className="w-4 h-4" />
+                  <span>Change server</span>
                 </button>
                 <button
                   onClick={() => loadDirectory(currentPath, false)}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium text-neutral-300 hover:text-white bg-neutral-900/80 hover:bg-neutral-800 border border-white/10 transition-colors"
+                  className="secondary-button"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
+                  <RefreshCw className="w-4 h-4" />
                   <span>Retry</span>
                 </button>
               </div>
