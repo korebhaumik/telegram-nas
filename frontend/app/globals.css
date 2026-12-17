@@ -9,6 +9,9 @@
   --accent-emerald: #a3efd0;
   --mint: #a3efd0;
   --muted: #8eaaa5;
+  /* Mobile dock: the safe-area inset already clears the home indicator, so don't add padding on top of it. */
+  --dock-pad-bottom: max(4px, env(safe-area-inset-bottom));
+  --dock-height: calc(57px + var(--dock-pad-bottom)); /* 4px top + 52px link + 1px border + bottom pad */
 }
 
 body { background: var(--background); color: var(--foreground); font-family: var(--font-geist-sans), sans-serif; font-feature-settings: "cv02", "cv03", "cv04", "cv11"; overflow-x: hidden; min-height: 100dvh; }
@@ -115,14 +118,14 @@ button:disabled { cursor: not-allowed; }
 .vault-sidebar > div:last-child > button { width: 100%; text-align: left; min-height: 52px; }
 .modal-panel button, .modal-panel input { min-height: 44px; }
 .media-panel a, .media-panel button { min-height: 44px; min-width: 44px; }
-@media (max-width: 767px) { .upload-drawer { bottom: calc(90px + env(safe-area-inset-bottom)); right: 18px; width: calc(100vw - 36px); max-width: none; } }
+@media (max-width: 767px) { .upload-drawer { bottom: calc(var(--dock-height) + 17px); right: 18px; width: calc(100vw - 36px); max-width: none; } }
 .system-header { min-height: calc(76px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top); }
 .system-intro { margin: 6px auto 30px; max-width: 1152px; }
 .system-intro > p:last-child { color: #8eaaa5; font-size: 13px; }
 @media (min-width: 768px) { .icon-button.md\:hidden { display: none; } }
 @media (max-width: 1200px) and (min-width: 768px) { .header-location { flex-basis: calc(100% - 360px); } .header-actions { margin-left: auto; } .vault-orbit { width: 175px; height: 175px; } .vault-intro { padding: 30px; } }
 @media (max-width: 767px) {
-  .workspace-main { padding-bottom: calc(102px + env(safe-area-inset-bottom)); }
+  .workspace-main { padding-bottom: calc(var(--dock-height) + 29px); }
   .workspace-header { padding: calc(8px + env(safe-area-inset-top)) 18px 16px; gap: 12px; }
   .header-location { flex-basis: 100%; gap: 8px; }
   .icon-button.md\:hidden { display: flex; }
@@ -150,7 +153,7 @@ button:disabled { cursor: not-allowed; }
   .file-list-heading > span:nth-child(2), .list-date { display: none; }
   .file-list-open { gap: 10px; }
   .empty-collection { margin: 0 18px 24px; padding: 26px; min-height: 260px; }
-  .mobile-dock { position: fixed; display: grid; grid-template-columns: repeat(4, 1fr); bottom: 0; left: 0; right: 0; z-index: 35; padding: 10px max(18px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); background: #0d191bf0; backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-top: 1px solid #a3efd018; }
+  .mobile-dock { position: fixed; display: grid; grid-template-columns: repeat(4, 1fr); bottom: 0; left: 0; right: 0; z-index: 35; padding: 4px max(18px, env(safe-area-inset-right)) var(--dock-pad-bottom) max(18px, env(safe-area-inset-left)); background: #0d191bf0; backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-top: 1px solid #a3efd018; }
   .mobile-dock a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-height: 52px; border-radius: 16px; color: #77958a; font-size: 10px; font-weight: 500; }
   .mobile-dock a[aria-current] { color: #b5f7d7; background: #a3efd00d; }
   input:not([type="file"]), select, textarea { font-size: 16px !important; }
