@@ -5,11 +5,80 @@ import logging
 import os
 import tempfile
 import threading
+import time
 from pathlib import Path
 from config import settings
 
 logger = logging.getLogger(__name__)
-_LOCK = threading.RLock()
+LEGACY_CHUNK_BYTES = 20_000_000
+
+
+class _Index:
+    """Sizes and last-use times of one cache directory's chunks.
+
+    Shared by every manager on that directory, so the bot, uploads and WebDAV
+    agree on the total. The lock covers only this bookkeeping; file reads and
+    writes happen outside it. Built with one directory scan on first use.
+    """
+    def __init__(self, chunks_dir):
+        self.lock = threading.Lock()
+        self.entries = {}  # name -> [size, last_used]
+        self.total = 0
+        self.chunks_dir = chunks_dir
+        self.loaded = False
+
+    def ensure_loaded(self):
+        if self.loaded:
+            return
+        with self.lock:
+            if self.loaded:
+                return
+            for path in self.chunks_dir.glob("*.chunk"):
+                try:
+                    stat = path.stat()
+                except FileNotFoundError:
+                    continue
+                self.entries[path.name] = [stat.st_size, stat.st_atime]
+                self.total += stat.st_size
+            self.loaded = True
+
+    def set(self, name, size):
+        with self.lock:
+            old = self.entries.get(name)
+            self.total += size - (old[0] if old else 0)
+            self.entries[name] = [size, time.time()]
+
+    def touch(self, name, size):
+        with self.lock:
+            entry = self.entries.get(name)
+            if entry:
+                entry[1] = time.time()
+            else:
+                self.entries[name] = [size, time.time()]
+                self.total += size
+
+    def discard(self, name):
+        with self.lock:
+            entry = self.entries.pop(name, None)
+            if entry:
+                self.total -= entry[0]
+
+
+_indexes = {}
+_indexes_lock = threading.Lock()
+
+
+def _index_for(chunks_dir):
+    key = str(chunks_dir.resolve())
+    with _indexes_lock:
+        index = _indexes.get(key)
+        if index is None:
+            index = _indexes[key] = _Index(chunks_dir)
+        return index
+
+
+def _protect_legacy():
+    return settings.TELEGRAM_API_BASE_URL.rstrip("/") == "https://api.telegram.org"
 
 
 class ChunkCacheManager:
@@ -20,6 +89,7 @@ class ChunkCacheManager:
         self.chunks_dir.mkdir(parents=True, exist_ok=True)
         self.thumbs_dir.mkdir(parents=True, exist_ok=True)
         self.max_size_bytes = max_size_bytes if max_size_bytes is not None else settings.MAX_CACHE_SIZE_GB * 1024 ** 3
+        self._index = _index_for(self.chunks_dir)
 
     def _get_chunk_path(self, identifier):
         value = str(identifier)
@@ -31,31 +101,38 @@ class ChunkCacheManager:
 
     async def get_chunk(self, identifier):
         def read():
-            with _LOCK:
-                path = self._get_chunk_path(identifier)
-                try:
-                    data = path.read_bytes()
-                except OSError:
-                    return None
-                try:
-                    os.utime(path, None)
-                except OSError:
-                    pass  # A read-only legacy cache can still be the only good copy.
-                return data
+            # No lock: writers publish with os.replace, so a read sees a whole old
+            # or new file; a concurrently pruned file just reads as a miss.
+            path = self._get_chunk_path(identifier)
+            try:
+                data = path.read_bytes()
+            except OSError:
+                self._index.discard(path.name)
+                return None
+            try:
+                os.utime(path, None)
+            except OSError:
+                pass  # A read-only legacy cache can still be the only good copy.
+            self._index.ensure_loaded()
+            self._index.touch(path.name, len(data))
+            return data
         return await asyncio.to_thread(read)
 
     async def put_chunk(self, identifier, data):
         def write():
-            with _LOCK:
-                self.chunks_dir.mkdir(parents=True, exist_ok=True)
-                fd, temp = tempfile.mkstemp(dir=self.chunks_dir, prefix=".pending-")
-                try:
-                    with os.fdopen(fd, "wb") as output:
-                        output.write(data)
-                    os.replace(temp, self._get_chunk_path(identifier))
-                    self._prune()
-                finally:
-                    Path(temp).unlink(missing_ok=True)
+            self._index.ensure_loaded()
+            self.chunks_dir.mkdir(parents=True, exist_ok=True)
+            path = self._get_chunk_path(identifier)
+            fd, temp = tempfile.mkstemp(dir=self.chunks_dir, prefix=".pending-")
+            try:
+                with os.fdopen(fd, "wb") as output:
+                    output.write(data)
+                os.replace(temp, path)
+            finally:
+                Path(temp).unlink(missing_ok=True)
+            self._index.set(path.name, len(data))
+            if self._index.total > self.max_size_bytes:
+                self._prune()
         try:
             await asyncio.to_thread(write)
         except OSError as exc:
@@ -63,46 +140,52 @@ class ChunkCacheManager:
 
     async def remove_chunk(self, identifier):
         def remove():
-            with _LOCK:
-                self._get_chunk_path(identifier).unlink(missing_ok=True)
+            path = self._get_chunk_path(identifier)
+            path.unlink(missing_ok=True)
+            self._index.discard(path.name)
         try:
             await asyncio.to_thread(remove)
         except OSError:
             logger.warning("Cache entry could not be removed; reads will still refetch corrupt data")
 
-    def _entries(self):
-        for path in self.chunks_dir.glob("*.chunk"):
-            try:
-                yield path, path.stat()
-            except FileNotFoundError:
-                continue
-
     def _prune(self):
-        entries = list(self._entries())
-        total = sum(stat.st_size for _, stat in entries)
-        if total > self.max_size_bytes:
-            for path, stat in sorted(entries, key=lambda entry: entry[1].st_atime):
-                if stat.st_size > 20_000_000 and settings.TELEGRAM_API_BASE_URL.rstrip("/") == "https://api.telegram.org":
+        """Evict least recently used chunks down to 80% of the limit (index only, no stats)."""
+        index = self._index
+        index.ensure_loaded()
+        with index.lock:
+            if index.total <= self.max_size_bytes:
+                return
+            protect = _protect_legacy()
+            for name, (size, _) in sorted(index.entries.items(), key=lambda item: item[1][1]):
+                if size > LEGACY_CHUNK_BYTES and protect:
                     continue  # Preserve legacy data until it can be safely rechunked.
-                path.unlink(missing_ok=True)
-                total -= stat.st_size
-                if total <= self.max_size_bytes * 0.8:
+                try:
+                    (self.chunks_dir / name).unlink(missing_ok=True)
+                except OSError:
+                    continue
+                del index.entries[name]
+                index.total -= size
+                if index.total <= self.max_size_bytes * 0.8:
                     break
 
     async def prune_if_exceeded(self):
-        def prune():
-            with _LOCK:
-                self._prune()
-        await asyncio.to_thread(prune)
+        await asyncio.to_thread(self._prune)
 
     def get_stats(self):
-        with _LOCK:
-            entries = list(self._entries())
-            return {"cached_chunks_count": len(entries), "cached_bytes": sum(s.st_size for _, s in entries), "max_cache_bytes": self.max_size_bytes,
-                    "protected_legacy_chunks": sum(s.st_size > 20_000_000 for _, s in entries)}
+        index = self._index
+        index.ensure_loaded()
+        with index.lock:
+            sizes = [size for size, _ in index.entries.values()]
+        return {"cached_chunks_count": len(sizes), "cached_bytes": sum(sizes), "max_cache_bytes": self.max_size_bytes,
+                "protected_legacy_chunks": sum(size > LEGACY_CHUNK_BYTES for size in sizes)}
 
     def clear(self):
-        with _LOCK:
-            for path, stat in self._entries():
-                if stat.st_size <= 20_000_000 or settings.TELEGRAM_API_BASE_URL.rstrip("/") != "https://api.telegram.org":
-                    path.unlink(missing_ok=True)
+        index = self._index
+        index.ensure_loaded()
+        protect = _protect_legacy()
+        with index.lock:
+            for name, (size, _) in list(index.entries.items()):
+                if size <= LEGACY_CHUNK_BYTES or not protect:
+                    (self.chunks_dir / name).unlink(missing_ok=True)
+                    del index.entries[name]
+                    index.total -= size
