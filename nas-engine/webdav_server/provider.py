@@ -1,5 +1,6 @@
 """WebDAV adapter; all async IO is submitted to one service event loop."""
 import asyncio
+import bisect
 import io
 import logging
 import tempfile
@@ -54,6 +55,9 @@ def run_async(coro):
 OS_METADATA_FILES = {".DS_Store", ".localized", "Thumbs.db", "desktop.ini", ".Spotlight-V100", ".Trashes", ".fseventsd"}
 
 
+WEBDAV_BLOCK_SIZE = 1024 * 1024
+
+
 def is_os_metadata_file(name):
     return name.startswith("._") or name in OS_METADATA_FILES
 
@@ -106,21 +110,25 @@ class ChunkReader(io.RawIOBase):
         if self.closed:
             raise ValueError("Reader closed")
         end = self.size if size < 0 else min(self.size, self.position + size)
-        output = bytearray()
-        for index, chunk in enumerate(self.chunks):
-            offset = self.offsets[index]
-            if offset + chunk.plaintext_size <= self.position or offset >= end:
-                continue
-            lo, hi = self.position - offset, min(end-offset, chunk.plaintext_size)
+        pieces = []
+        # Jump straight to the chunk holding the current position.
+        index = max(0, bisect.bisect_right(self.offsets, self.position) - 1)
+        while self.position < end and index < len(self.chunks):
+            chunk, offset = self.chunks[index], self.offsets[index]
+            lo, hi = self.position - offset, min(end - offset, chunk.plaintext_size)
             if (chunk.format_version or 1) == 2:
-                output.extend(self._read_segmented(index, chunk, lo, hi))
+                pieces.append(self._read_segmented(index, chunk, lo, hi))
             else:
                 if self.cached_index != index:
+                    self.cached_data = None  # Drop the previous chunk before fetching the next.
                     self.cached_data = run_async(self.service.read_chunk(chunk, self.key))
                     self.cached_index = index
-                output.extend(self.cached_data[lo:hi])
+                pieces.append(memoryview(self.cached_data)[lo:hi])
             self.position = offset + hi
-        return bytes(output)
+            index += 1
+        if len(pieces) == 1:
+            return bytes(pieces[0])
+        return b"".join(pieces)
 
     def _read_segmented(self, index, chunk, lo, hi):
         """Bytes lo..hi-1 of a format-2 chunk without decoding it whole."""
@@ -430,7 +438,10 @@ _webdav_server_instance = None
 
 def get_webdav_app(mount_path=None):
     users = {settings.WEBDAV_USERNAME: {"password": settings.WEBDAV_PASSWORD, "roles": ["editor", "admin", "*"]}}
-    config = {"provider_mapping": {"/": TelegramDAVProvider()}, "simple_dc": {"user_mapping": {"/": users, "*": users}}, "verbose": 1}
+    # WsgiDAV reads 8 KiB blocks by default; each block crosses the WSGI thread bridge,
+    # which made GETs ~7x costlier in CPU than the REST path. 1 MiB matches REST pieces.
+    config = {"provider_mapping": {"/": TelegramDAVProvider()}, "simple_dc": {"user_mapping": {"/": users, "*": users}},
+              "verbose": 1, "block_size": WEBDAV_BLOCK_SIZE}
     if mount_path:
         config["mount_path"] = mount_path
     return WsgiDAVApp(config)
