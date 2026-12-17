@@ -36,9 +36,10 @@ async def audit_vault(service, *, remote=False):
                 for chunk in chunks:
                     # Deliberately bypass the cache without deleting it.
                     encrypted = await service.tg.download_chunk(chunk.tg_file_id)
-                    plain = service.crypto.decrypt_chunk(encrypted, chunk.iv, key=key)
-                    if len(plain) != chunk.plaintext_size or hashlib.sha256(plain).hexdigest() != chunk.sha256_hash:
-                        raise ValueError("Remote chunk integrity mismatch")
+                    try:
+                        plain = service.open_payload(chunk, encrypted, key)
+                    except Exception as exc:
+                        raise ValueError("Remote chunk integrity mismatch") from exc
                     digest.update(plain)
                 if node.sha256_hash and digest.hexdigest() != node.sha256_hash:
                     raise ValueError("File hash mismatch")

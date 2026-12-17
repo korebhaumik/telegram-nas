@@ -1,4 +1,6 @@
 import asyncio
+import contextlib
+import hashlib
 import logging
 import mimetypes
 import re
@@ -47,7 +49,6 @@ class MoveRequest(BaseModel):
     target_dir_id: int
 
 
-STREAM_PIECE_BYTES = 1024 * 1024
 OS_METADATA_FILES = {".DS_Store", ".localized", "Thumbs.db", "desktop.ini"}
 
 
@@ -283,31 +284,34 @@ async def _send_open_file(node, lease_id, reader, request, inline):
         if chunk_end >= start and offset <= end:
             ranges.append((chunk, max(0, start-offset), min(chunk.plaintext_size-1, end-offset)))
         offset += chunk.plaintext_size
-    # Catch the first storage/integrity failure before committing response headers.
-    prefetched = [await reader.read_chunk(ranges[0][0], key)] if ranges and request.method != "HEAD" else []
-    async def stream():
-        import hashlib
-        digest = hashlib.sha256()
-        # Fetch chunk N+1 while chunk N is being sent: at most one extra chunk resident.
+    if request.method == "HEAD" or not ranges:
+        await reader.close_read(lease_id)
+        return Response(status_code=206 if selected else 200, media_type=mime, headers=headers)
+
+    def single(chunk):
+        return (chunk.format_version or 1) == 1
+
+    async def pieces():
+        # Format-1 chunks verify as a whole, so fetch chunk N+1 while chunk N is sent:
+        # at most one extra chunk resident. Format-2 chunks stream segment by segment.
         upcoming = None
         try:
             for index, (chunk, lo, hi) in enumerate(ranges):
-                if index == 0:
-                    data = prefetched.pop()
+                if single(chunk):
+                    if upcoming is not None:
+                        data, upcoming = await upcoming, None
+                    else:
+                        data = await reader.read_chunk(chunk, key)
+                    following = ranges[index + 1][0] if index + 1 < len(ranges) else None
+                    if following is not None and single(following):
+                        upcoming = asyncio.create_task(reader.read_chunk(following, key))
+                    chunk_pieces = reader.slices(data, lo, hi)
+                    del data
                 else:
-                    data, upcoming = await upcoming, None
-                if index + 1 < len(ranges):
-                    upcoming = asyncio.create_task(reader.read_chunk(ranges[index + 1][0], key))
-                if not selected:
-                    digest.update(data)
-                    if index == len(ranges)-1 and node.sha256_hash and digest.hexdigest() != node.sha256_hash:
-                        raise VFSError("Overall file integrity verification failed", 422)
-                # Send bounded pieces instead of copying the whole slice of a 19 MiB chunk.
-                view = memoryview(data)
-                for position in range(lo, hi + 1, STREAM_PIECE_BYTES):
-                    yield bytes(view[position:min(hi + 1, position + STREAM_PIECE_BYTES)])
-                view.release()
-                del data, view
+                    chunk_pieces = reader.iter_range(chunk, key, lo, hi)
+                async with contextlib.aclosing(chunk_pieces) as current:
+                    async for piece in current:
+                        yield piece
         finally:
             if upcoming is not None:
                 upcoming.cancel()
@@ -315,10 +319,32 @@ async def _send_open_file(node, lease_id, reader, request, inline):
                     await upcoming
                 except (asyncio.CancelledError, Exception):
                     pass
+
+    source = pieces()
+    try:
+        # Catch the first storage/integrity failure before committing response headers.
+        first = await anext(source)
+    except BaseException:
+        await source.aclose()
+        raise
+
+    async def stream():
+        digest = hashlib.sha256()
+        try:
+            piece = first
+            while True:
+                if not selected:
+                    digest.update(piece)
+                yield piece
+                try:
+                    piece = await anext(source)
+                except StopAsyncIteration:
+                    break
+            if not selected and node.sha256_hash and digest.hexdigest() != node.sha256_hash:
+                raise VFSError("Overall file integrity verification failed", 422)
+        finally:
+            await source.aclose()
             await asyncio.shield(reader.close_read(lease_id))
-    if request.method == "HEAD":
-        await reader.close_read(lease_id)
-        return Response(status_code=206 if selected else 200, media_type=mime, headers=headers)
     return StreamingResponse(stream(), status_code=206 if selected else 200, media_type=mime, headers=headers)
 
 

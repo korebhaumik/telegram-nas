@@ -35,6 +35,25 @@ class TelegramRateLimitError(TelegramAPIError):
     pass
 
 
+class _BufferReader:
+    """Seekable file view over a bytes-like buffer, so a sealed chunk is uploaded without a copy."""
+    def __init__(self, buffer):
+        self.view, self.position = memoryview(buffer), 0
+
+    def read(self, size=-1):
+        end = len(self.view) if size is None or size < 0 else min(len(self.view), self.position + size)
+        data = bytes(self.view[self.position:end])
+        self.position = end
+        return data
+
+    def tell(self):
+        return self.position
+
+    def seek(self, offset, whence=0):
+        self.position = offset if whence == 0 else self.position + offset if whence == 1 else len(self.view) + offset
+        return self.position
+
+
 class TelegramStorageClient:
     """
     Async client for Telegram Bot API handling chunk uploads, downloads,
@@ -213,6 +232,8 @@ class TelegramStorageClient:
             dest.write_bytes(chunk_data)
             return mock_id, 1001
 
+        if not isinstance(chunk_data, bytes):
+            chunk_data = _BufferReader(chunk_data)  # httpx multipart takes bytes or files, not bytearrays.
         files = {
             "document": (chunk_name, chunk_data, "application/octet-stream")
         }
@@ -263,6 +284,50 @@ class TelegramStorageClient:
                 if attempt == 4:
                     raise TelegramAPIError("download", None, "Chunk download failed") from exc
                 await asyncio.sleep(2 ** attempt)
+
+    async def stream_range(self, file_id: str, start: int, end: int, piece_bytes: int = 256 * 1024):
+        """Yields bytes start..end (inclusive) of a stored blob, asking Telegram for only that range.
+
+        A server that ignores Range and answers 200 still works: the skipped prefix is
+        discarded as it arrives instead of being buffered.
+        """
+        if self.mock_mode:
+            path = self._mock_storage_dir / f"{file_id}.bin"
+            if not path.exists():
+                raise FileNotFoundError(f"Mock chunk {file_id} not found on disk")
+            with open(path, "rb") as source:
+                source.seek(start)
+                remaining = end - start + 1
+                while remaining > 0:
+                    piece = await asyncio.to_thread(source.read, min(piece_bytes, remaining))
+                    if not piece:
+                        return
+                    remaining -= len(piece)
+                    yield piece
+            return
+
+        file_info = await self._execute_request("POST", "getFile", json={"file_id": file_id})
+        url = f"{self.base_url}/file/bot{self.token}/{file_info['result']['file_path']}"
+        client = await self.get_client()
+        try:
+            async with client.stream("GET", url, headers={"Range": f"bytes={start}-{end}"}) as resp:
+                resp.raise_for_status()
+                skip = start if resp.status_code == 200 else 0
+                remaining = end - start + 1
+                async for piece in resp.aiter_raw(piece_bytes):
+                    if skip:
+                        dropped = min(skip, len(piece))
+                        piece, skip = piece[dropped:], skip - dropped
+                    if not piece:
+                        continue
+                    piece = piece[:remaining]
+                    remaining -= len(piece)
+                    yield piece
+                    if remaining <= 0:
+                        return
+        except (httpx.RequestError, httpx.HTTPStatusError) as exc:
+            # Never surface the URL: it contains the bot token.
+            raise TelegramAPIError("download", None, "Chunk range download failed") from exc
 
     async def call(self, endpoint: str, **params) -> dict:
         """Calls a Bot API method with JSON parameters and returns its result."""

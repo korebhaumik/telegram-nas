@@ -79,6 +79,9 @@ async def init_db(*, validate_crypto=True):
             job_columns = {row[1] for row in (await conn.execute(text("PRAGMA table_info(upload_jobs)"))).all()}
             if "expected_parent_id" not in job_columns:
                 await conn.execute(text("ALTER TABLE upload_jobs ADD COLUMN expected_parent_id INTEGER"))
+            chunk_columns = {row[1] for row in (await conn.execute(text("PRAGMA table_info(file_chunks)"))).all()}
+            if "format_version" not in chunk_columns:
+                await conn.execute(text("ALTER TABLE file_chunks ADD COLUMN format_version INTEGER NOT NULL DEFAULT 1"))
             cleanup_columns = {row[1] for row in (await conn.execute(text("PRAGMA table_info(remote_cleanup)"))).all()}
             if "next_attempt_at" not in cleanup_columns:
                 await conn.execute(text("ALTER TABLE remote_cleanup ADD COLUMN next_attempt_at DATETIME"))
