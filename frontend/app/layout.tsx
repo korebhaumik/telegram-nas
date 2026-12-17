@@ -48,7 +48,9 @@ export default function RootLayout({
       className={`${geistSans.variable} ${geistMono.variable} dark h-full antialiased`}
     >
       <body className="min-h-full flex flex-col bg-[#0a1114] text-neutral-100 selection:bg-emerald-500/30 selection:text-emerald-200">
-        <div className="ambient-glow" />
+        <div className="ambient-glow" aria-hidden="true" />
+        <div className="ambient-dots" aria-hidden="true" />
+        <div className="ambient-orbit" aria-hidden="true"><div className="orbit-ring ring-one" /><div className="orbit-ring ring-two" /><div className="orbit-ring ring-three" /></div>
         <div className="relative z-10 flex-1 flex">{children}</div>
       </body>
     </html>

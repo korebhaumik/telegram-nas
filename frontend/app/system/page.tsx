@@ -143,7 +143,6 @@ export default function SystemPage() {
 
         {/* Content Body */}
         <main className="workspace-main px-4 sm:px-8 py-6">
-          <div className="system-intro"><p className="eyebrow">BEHIND THE ORBIT</p><h1>Mission control.</h1><p>Your engine, connections, and storage. All in one place.</p></div>
           <div className="max-w-6xl mx-auto w-full space-y-4 sm:space-y-5">
             {(stats?.config.mock_storage || (stats?.config.legacy_oversized_chunks ?? 0) > 0 || (stats?.cache.protected_legacy_chunks ?? 0) > 0 || stats?.config.maintenance_error) && (
               <div role="alert" className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/10 text-sm text-amber-200 space-y-1">
