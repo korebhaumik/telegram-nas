@@ -171,17 +171,24 @@ class UploadService:
         now = datetime.now(timezone.utc)
         async with self.sessions() as session:
             rows = list((await session.scalars(select(RemoteCleanup).where((RemoteCleanup.next_attempt_at.is_(None)) | (RemoteCleanup.next_attempt_at <= now)).order_by(RemoteCleanup.attempts, RemoteCleanup.id).limit(limit))).all())
+            # Load staged and leased blobs once per pass. Re-reading them per row
+            # could not see anything newer: this session's transaction reads one
+            # SQLite snapshot, and blobs of live files are protected below by
+            # their FileChunk reference, which is how new read leases start.
+            staged, leased_blobs = set(), set()
+            if rows:
+                for manifest in (await session.scalars(select(UploadJob.manifest).where(UploadJob.status != "complete"))).all():
+                    staged.update(c["tg_file_id"] for c in json.loads(manifest))
+                for blobs in (await session.scalars(select(ReadLease.blobs).where(ReadLease.expires_at > now))).all():
+                    leased_blobs.update(json.loads(blobs))
             for row in rows:
                 references = await session.scalar(select(FileChunk.id).where(FileChunk.tg_file_id == row.tg_file_id).limit(1))
-                # Do not delete staged blobs either.
-                pending = list((await session.scalars(select(UploadJob.manifest).where(UploadJob.status != "complete"))).all())
-                leases = list((await session.scalars(select(ReadLease.blobs).where(ReadLease.expires_at > now))).all())
-                leased = any(row.tg_file_id in json.loads(blobs) for blobs in leases)
                 backed_up = await session.scalar(select(BackupReference.tg_file_id).where(BackupReference.tg_file_id == row.tg_file_id).limit(1))
-                if leased:
+                if row.tg_file_id in leased_blobs:
                     row.next_attempt_at = now + timedelta(minutes=2)
                     continue
-                if references or backed_up or any(any(c["tg_file_id"] == row.tg_file_id for c in json.loads(m)) for m in pending):
+                # Do not delete staged blobs either.
+                if references or backed_up or row.tg_file_id in staged:
                     await session.delete(row)
                     continue
                 ok = await self.tg.delete_blob(row.tg_file_id, row.tg_message_id)
