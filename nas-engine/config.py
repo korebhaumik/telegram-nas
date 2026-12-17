@@ -12,6 +12,12 @@ class Settings(BaseSettings):
     TELEGRAM_CHANNEL_ID: str = "-1000000000000"
     TELEGRAM_ADMIN_USER_ID: Optional[str] = None
     TELEGRAM_API_BASE_URL: str = "https://api.telegram.org"
+    # Largest attachment the admin bot accepts. The hosted Bot API caps bot downloads
+    # at 20 MB, so values above 19 only apply with a self-hosted Bot API server.
+    BOT_ATTACHMENT_MAX_MB: int = 19
+    # Data directory of a self-hosted `telegram-bot-api --local` server, mounted at the
+    # same path here. In --local mode getFile returns paths inside it instead of URLs.
+    TELEGRAM_LOCAL_FILES_DIR: str = ""
     TELEGRAM_MOCK_MODE: bool = False
     CONFIRM_LEGACY_STORAGE_IDENTITY: bool = False
 
@@ -92,6 +98,15 @@ class Settings(BaseSettings):
         # 19 MiB plus GCM tag is below the hosted Bot API's 20 MB download limit.
         clamped_mb = max(1, min(19, self.CHUNK_SIZE_MB))
         return clamped_mb * 1024 * 1024
+
+    @property
+    def uses_hosted_bot_api(self) -> bool:
+        return self.TELEGRAM_API_BASE_URL.rstrip("/") == "https://api.telegram.org"
+
+    @property
+    def bot_attachment_max_bytes(self) -> int:
+        limit_mb = max(1, self.BOT_ATTACHMENT_MAX_MB)
+        return (min(19, limit_mb) if self.uses_hosted_bot_api else limit_mb) * 1024 * 1024
 
     @property
     def vault_dir(self) -> Path:

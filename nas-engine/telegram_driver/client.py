@@ -6,6 +6,8 @@ from typing import Optional, Tuple
 import httpx
 from config import settings
 
+MAX_LOCAL_CHUNK_BYTES = 64 * 1024 * 1024  # Far above any stored chunk; bounds a misreported path.
+
 logger = logging.getLogger(__name__)
 
 
@@ -238,6 +240,12 @@ class TelegramStorageClient:
         # Step 1: Call getFile
         file_info = await self._execute_request("POST", "getFile", json={"file_id": file_id})
         file_path = file_info["result"]["file_path"]
+        if file_path.startswith("/"):
+            # Self-hosted `telegram-bot-api --local`: read the stored file from its data directory.
+            body = bytearray()
+            sink = type("Sink", (), {"write": staticmethod(body.extend)})
+            await asyncio.to_thread(self._copy_local_file, file_path, sink, MAX_LOCAL_CHUNK_BYTES)
+            return body
 
         # Step 2: Download raw binary
         download_url = f"{self.base_url}/file/bot{self.token}/{file_path}"
@@ -265,6 +273,9 @@ class TelegramStorageClient:
         info = await self.call("getFile", file_id=file_id)
         if info.get("file_size") and info["file_size"] > max_bytes:
             raise ValueError("Attachment exceeds the download size limit")
+        if info["file_path"].startswith("/"):
+            # A self-hosted `telegram-bot-api --local` server returns a path on its disk.
+            return await asyncio.to_thread(self._copy_local_file, info["file_path"], destination, max_bytes)
         url = f"{self.base_url}/file/bot{self.token}/{info['file_path']}"
         client = await self.get_client()
         written = 0
@@ -279,6 +290,27 @@ class TelegramStorageClient:
         except (httpx.RequestError, httpx.HTTPStatusError) as exc:
             # Never surface the URL: it contains the bot token.
             raise TelegramAPIError("download", None, "Attachment download failed") from exc
+        return written
+
+    @staticmethod
+    def _copy_local_file(file_path, destination, max_bytes):
+        root = settings.TELEGRAM_LOCAL_FILES_DIR
+        if not root:
+            raise TelegramAPIError("download", None, "Bot API returned a local file path; set TELEGRAM_LOCAL_FILES_DIR")
+        root_path = Path(root).expanduser().resolve()
+        source = Path(file_path).resolve()
+        if not source.is_relative_to(root_path):
+            raise TelegramAPIError("download", None, "Bot API file path is outside TELEGRAM_LOCAL_FILES_DIR")
+        written = 0
+        try:
+            with open(source, "rb") as handle:
+                while piece := handle.read(1024 * 1024):
+                    written += len(piece)
+                    if written > max_bytes:
+                        raise ValueError("Attachment exceeds the download size limit")
+                    destination.write(piece)
+        except OSError as exc:
+            raise TelegramAPIError("download", None, "Local Bot API file could not be read") from exc
         return written
 
     async def delete_blob(self, file_id: str, message_id: Optional[int]) -> bool:

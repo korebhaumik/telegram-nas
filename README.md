@@ -65,6 +65,18 @@ Use Finder → Connect to Server (`Cmd+K`) → `http://127.0.0.1:8080/webdav`, w
 
 `WEBDAV_STANDALONE_PORT=true` instead starts a **loopback-only** service on port 8081. Remote clients need an explicit tunnel; the dashboard does not advertise that loopback URL as remotely reachable. Finder metadata/resource-fork files are deliberately ignored rather than uploaded.
 
+### Large bot attachments (self-hosted Bot API)
+
+Telegram's hosted Bot API lets bots download files of at most 20 MB, so the admin bot rejects larger attachments; send those through the dashboard instead. To accept bigger files, run Telegram's [`telegram-bot-api`](https://github.com/tdlib/telegram-bot-api) server in `--local` mode with your own `api_id`/`api_hash`, and point the engine at it:
+
+```sh
+TELEGRAM_API_BASE_URL=http://127.0.0.1:8081
+TELEGRAM_LOCAL_FILES_DIR=/var/lib/telegram-bot-api   # the server's --dir, mounted at the same path for the engine
+BOT_ATTACHMENT_MAX_MB=1024
+```
+
+In `--local` mode the server returns file paths on its own disk instead of download URLs; the engine reads them only from inside `TELEGRAM_LOCAL_FILES_DIR`. Attachments still stream to a temporary file, never fully into memory. With the hosted API, `BOT_ATTACHMENT_MAX_MB` is capped at 19. Log the bot out of the hosted API once (`logOut`) before switching servers, as Telegram requires.
+
 ### Remote access
 
 Enable authentication with `WEB_AUTH_ENABLED=true`, set unique credentials, terminate HTTPS at a trusted reverse proxy, and configure exact CORS origins. Remote dashboard login refuses plain HTTP, including LAN `.local` names. Forward WebDAV methods and its `Destination` header correctly. Do not publicly expose an unauthenticated engine through the frontend's proxy. The minimal `/api/system/health` readiness endpoint is always public; files, stats, and mutations are protected when authentication is enabled.

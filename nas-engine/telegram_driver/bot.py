@@ -20,7 +20,6 @@ crypto = get_crypto_engine()
 vfs = VirtualFileSystem(crypto)
 
 POLL_TIMEOUT_S = 50
-MAX_ATTACHMENT_BYTES = 19 * 1024 * 1024  # Hosted getFile is limited to 20 MB.
 HELP = ("<b>Telegram NAS</b>\n/status — storage\n/ls [path] — browse\n/search term — search\n"
         "Send a document/photo/video/audio to store it in /Inbox.\n"
         "<b>Privacy:</b> the original attachment is already on Telegram in plaintext; NAS encrypts its stored copy.")
@@ -163,8 +162,11 @@ class NasBot:
         attachment = message.get("document") or message.get("video") or message.get("audio") or (photo[-1] if photo else None)
         if not attachment:
             return
-        if (attachment.get("file_size") or 0) > MAX_ATTACHMENT_BYTES:
-            await self.reply(message, "Attachment exceeds the hosted Bot API download limit. Upload through the web dashboard instead.")
+        limit = settings.bot_attachment_max_bytes
+        if (attachment.get("file_size") or 0) > limit:
+            reason = ("the hosted Bot API download limit (20 MB)" if settings.uses_hosted_bot_api
+                      else f"BOT_ATTACHMENT_MAX_MB ({limit // (1024 * 1024)} MB)")
+            await self.reply(message, f"Attachment exceeds {reason}. Upload through the web dashboard instead.")
             return
         filename = attachment.get("file_name")
         if not filename:
@@ -174,7 +176,7 @@ class NasBot:
         status = await self.reply(message, "Receiving attachment…")
         try:
             with tempfile.SpooledTemporaryFile(max_size=10*1024*1024, mode="w+b") as spool:
-                await self.api.download_file_to(attachment["file_id"], spool, MAX_ATTACHMENT_BYTES)
+                await self.api.download_file_to(attachment["file_id"], spool, limit)
                 spool.seek(0)
                 service = UploadService(crypto, self.api, ChunkCacheManager(), async_session_factory)
                 node = await service.upload(AsyncReader(spool), "/Inbox", filename, mime)
