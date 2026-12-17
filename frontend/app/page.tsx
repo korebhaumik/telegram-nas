@@ -19,8 +19,11 @@ import {
   createFolder, 
   renameNode, 
   deleteNode,
-  getEffectiveApiUrl
+  getEffectiveApiUrl,
+  AuthRequiredError,
+  EngineUnreachableError,
 } from "@/lib/api";
+import SignInPanel from "@/components/auth/SignInPanel";
 import { FileNode, BreadcrumbItem } from "@/lib/types";
 import { isMetadataFile } from "@/lib/utils";
 import { useUploadManager } from "@/hooks/useUploadManager";
@@ -42,6 +45,7 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
   const [initialLoading, setInitialLoading] = useState(true);
   const [isNavigating, setIsNavigating] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadErrorKind, setLoadErrorKind] = useState<"auth" | "unreachable" | "server">("server");
   const [searchQuery, setSearchQuery] = useState("");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [storageRefreshTrigger, setStorageRefreshTrigger] = useState(0);
@@ -79,7 +83,8 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
       setLoadError(null);
     } catch (err: unknown) {
       if (controller.signal.aborted) return;
-      console.error("Failed to load directory:", err);
+      if (!(err instanceof AuthRequiredError)) console.error("Failed to load directory:", err);
+      setLoadErrorKind(err instanceof AuthRequiredError ? "auth" : err instanceof EngineUnreachableError ? "unreachable" : "server");
       setLoadError(err instanceof Error ? err.message : "Failed to load directory");
     } finally {
       if (!controller.signal.aborted) {
@@ -208,18 +213,26 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
               <Loader2 className="w-7 h-7 text-cyan-400 animate-spin mb-3" />
               <p className="text-xs text-neutral-500 font-medium">Loading your vault…</p>
             </div>
+          ) : loadError && loadErrorKind === "auth" ? (
+            <SignInPanel onChangeServer={() => setIsConnectModalOpen(true)} />
           ) : loadError ? (
             <div className="flex flex-col items-center justify-center min-h-[400px] p-8 text-center select-none">
               <div className="w-14 h-14 rounded-2xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center text-rose-400 mb-4 shadow-lg shadow-rose-500/5">
                 <WifiOff className="w-7 h-7" />
               </div>
               <h3 className="text-base font-semibold text-white tracking-tight">
-                Can’t reach your vault
+                {loadErrorKind === "unreachable" ? "Can’t reach your vault" : "Your vault hit an error"}
               </h3>
-              <p className="text-xs text-neutral-400 mt-2 max-w-sm leading-relaxed">
-                No response from <code className="text-cyan-400 font-mono text-[11px] break-all">{getEffectiveApiUrl()}</code>.
-                Check that the engine is running and allows this site (CORS), or point the dashboard at another server.
-              </p>
+              {loadErrorKind === "unreachable" ? (
+                <p className="text-xs text-neutral-400 mt-2 max-w-sm leading-relaxed">
+                  No response from <code className="text-cyan-400 font-mono text-[11px] break-all">{getEffectiveApiUrl()}</code>.
+                  Check that the engine is running and allows this site (CORS), or point the dashboard at another server.
+                </p>
+              ) : (
+                <p className="text-xs text-neutral-400 mt-2 max-w-sm leading-relaxed break-words">
+                  <code className="text-cyan-400 font-mono text-[11px] break-all">{getEffectiveApiUrl()}</code> answered: {loadError}
+                </p>
+              )}
               <div className="flex flex-wrap justify-center items-center gap-3 mt-5">
                 <button
                   onClick={() => setIsConnectModalOpen(true)}

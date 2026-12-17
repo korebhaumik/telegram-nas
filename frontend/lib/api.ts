@@ -1,6 +1,17 @@
 import { DirectoryResponse, FileNode, SearchResponse, SystemStatsResponse } from "./types";
 
 export const SERVER_URL_STORAGE_KEY = "nas_server_url";
+const USERNAME_STORAGE_KEY = "nas_web_username";
+
+/** The engine answered 401: the dashboard needs a sign-in, not a different server. */
+export class AuthRequiredError extends Error {
+  constructor() { super("Login required"); this.name = "AuthRequiredError"; }
+}
+
+/** The request never got an HTTP answer (engine down, DNS, CORS or TLS failure). */
+export class EngineUnreachableError extends Error {
+  constructor(cause?: unknown) { super(cause instanceof Error ? cause.message : "Engine unreachable"); this.name = "EngineUnreachableError"; }
+}
 const memoryStorage = new Map<string, string>();
 function stored(kind: "local" | "session", key: string): string | null {
   try { return memoryStorage.get(`${kind}:${key}`) ?? (kind === "local" ? localStorage : sessionStorage).getItem(key); }
@@ -71,9 +82,29 @@ function sessionKey(base = getApiBase()): string {
   return `nas_session:${normalizeServerUrl(base || getDefaultApiUrl())}`;
 }
 
+// Tokens live in sessionStorage, or in localStorage when the user chose to stay signed in.
+function storedToken(key: string): string | null {
+  return stored("session", key) || stored("local", key);
+}
+
+function saveToken(key: string, value: string | null, remember: boolean): void {
+  save(remember ? "local" : "session", key, value);
+  save(remember ? "session" : "local", key, null);
+}
+
+export function clearSession(base = getApiBase()): void {
+  if (typeof window === "undefined") return;
+  for (const key of [sessionKey(base), `${sessionKey(base)}:media`]) { save("session", key, null); save("local", key, null); }
+}
+
+export function getRememberedUsername(): string {
+  if (typeof window === "undefined") return "";
+  return stored("local", USERNAME_STORAGE_KEY) || "";
+}
+
 export function getAuthHeaders(base = getApiBase()): Record<string, string> {
   if (typeof window === "undefined") return {};
-  const token = stored("session", sessionKey(base));
+  const token = storedToken(sessionKey(base));
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
@@ -88,7 +119,7 @@ export async function apiFetch(input: RequestInfo | URL, options: RequestInit = 
   return fetch(input, { ...options, headers, cache: "no-store" });
 }
 
-export async function loginServer(target: string, username: string, password: string): Promise<void> {
+export async function loginServer(target: string, username: string, password: string, remember = false): Promise<void> {
   const base = connectionBase(target);
   const effective = base || getDefaultApiUrl();
   if (new URL(effective).protocol !== "https:" && !isLocalUrl(effective)) {
@@ -108,8 +139,9 @@ export async function loginServer(target: string, username: string, password: st
   if (typeof data.access_token !== "string" || !data.access_token || typeof data.media_token !== "string" || !data.media_token) {
     throw new Error(`Invalid login response from ${effective}; expected Telegram NAS session tokens.`);
   }
-  save("session", sessionKey(base), data.access_token);
-  save("session", `${sessionKey(base)}:media`, data.media_token);
+  saveToken(sessionKey(base), data.access_token, remember);
+  saveToken(`${sessionKey(base)}:media`, data.media_token, remember);
+  save("local", USERNAME_STORAGE_KEY, username);
 }
 
 export function getFinderMountUrl(stats?: SystemStatsResponse | null): string {
@@ -164,7 +196,16 @@ export async function testServerConnection(targetUrl?: string, username?: string
 }
 
 async function jsonRequest<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await apiFetch(`${getApiBase()}${path}`, options);
+  let response: Response;
+  try { response = await apiFetch(`${getApiBase()}${path}`, options); }
+  catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    throw new EngineUnreachableError(error);
+  }
+  if (response.status === 401) {
+    clearSession(); // an expired or revoked token would otherwise be resent forever
+    throw new AuthRequiredError();
+  }
   if (!response.ok) {
     const data = await response.json().catch(() => ({ detail: response.statusText }));
     throw new Error(data.detail || `HTTP ${response.status}`);
@@ -204,7 +245,7 @@ export function clearCache(): Promise<{ status: string; message: string }> { ret
 
 function mediaUrl(path: string): string {
   const base = getApiBase();
-  const token = typeof window !== "undefined" ? stored("session", `${sessionKey(base)}:media`) : null;
+  const token = typeof window !== "undefined" ? storedToken(`${sessionKey(base)}:media`) : null;
   return `${base}${path}${token ? `${path.includes("?") ? "&" : "?"}access_token=${encodeURIComponent(token)}` : ""}`;
 }
 function revisionQuery(revision?: number): string { return revision === undefined ? "" : `?revision=${revision}`; }
