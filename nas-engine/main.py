@@ -200,6 +200,8 @@ async def engine_lifespan(app: FastAPI):
                 app.state.telegram_online = False
             try:
                 await maintenance_service.cleanup()
+                from api.routes_files import upload_sessions, publishing_tasks
+                await upload_sessions.expire(settings.UPLOAD_SESSION_TTL_HOURS * 3600, active=set(publishing_tasks))
                 if settings.BACKUP_INTERVAL_HOURS > 0 and asyncio.get_running_loop().time() >= next_backup:
                     next_backup = asyncio.get_running_loop().time() + settings.BACKUP_INTERVAL_HOURS * 3600
                     await DisasterRecovery().backup_to_telegram()

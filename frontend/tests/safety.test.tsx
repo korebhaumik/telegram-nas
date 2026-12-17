@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import React, { act } from "react";
 import { createRoot, Root } from "react-dom/client";
 import { getFinderMountUrl, normalizeServerUrl, setCustomServerUrl, testServerConnection, getAuthHeaders, getPreviewUrl, getStreamUrl, apiFetch, isLocalUrl, loginServer, fetchDirectory } from "../lib/api";
-import { useUploadManager } from "../hooks/useUploadManager";
+import { useUploadManager, RESUMABLE_THRESHOLD } from "../hooks/useUploadManager";
 import MarkdownViewer from "../components/preview/MarkdownViewer";
 import { SystemStatsResponse } from "../lib/types";
 
@@ -197,6 +197,68 @@ test("upload queue is bounded and captures destination while using latest comple
   expect(FakeXHR.instances[3].body!.get("parent_path")).toBe("/original");
   expect(first).not.toHaveBeenCalled();
   expect(latest).toHaveBeenCalledWith("/original");
+});
+
+test("large uploads are sent as ordered parts and resume after a dropped part", async () => {
+  const size = RESUMABLE_THRESHOLD + 5;
+  const part = 4 * 1024 * 1024;
+  let received = 0;
+  let dropped = false;
+  const calls: string[] = [];
+  class ServerXHR {
+    status = 200;
+    responseText = "{}";
+    method = "";
+    url = "";
+    upload = { onprogress: null as ((event: ProgressEvent) => void) | null };
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    onabort: (() => void) | null = null;
+    open(method: string, url: string) { this.method = method; this.url = url; }
+    setRequestHeader() {}
+    abort() { this.onabort?.(); }
+    send(body: Blob | string | null) {
+      const path = new URL(this.url, "http://nas.test").pathname + new URL(this.url, "http://nas.test").search;
+      calls.push(`${this.method} ${path}`);
+      setTimeout(() => {
+        const reply = (data: object, status = 200) => { this.status = status; this.responseText = JSON.stringify(data); this.onload?.(); };
+        const view = () => ({ state: received === size && this.method === "POST" ? "complete" : "receiving", received, size, part_size: part });
+        if (this.method === "POST" && path === "/api/files/uploads") return reply(view());
+        if (this.method === "PUT") {
+          const offset = Number(new URL(this.url, "http://nas.test").searchParams.get("offset"));
+          if (offset !== received) return reply({ detail: `resume at ${received}` }, 409);
+          if (offset === part && !dropped) { dropped = true; received += 1000; return this.onerror?.(); }
+          received += (body as Blob).size;
+          return reply({ received });
+        }
+        if (this.method === "GET") return reply(view());
+        if (path.endsWith("/complete")) return reply({ ...view(), state: "complete" }, 202);
+        reply({ detail: "unexpected" }, 500);
+      }, 0);
+    }
+  }
+  Object.defineProperty(globalThis, "XMLHttpRequest", { value: ServerXHR, configurable: true });
+  let manager: ReturnType<typeof useUploadManager> | null = null;
+  const done = mock(() => {});
+  function Harness() {
+    manager = useUploadManager({ currentPath: "/", onUploadSuccess: done });
+    return null;
+  }
+  root = createRoot(container);
+  await act(async () => root!.render(<Harness />));
+  const realTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = ((fn: () => void) => realTimeout(fn, 0)) as typeof setTimeout;
+  try {
+    await act(async () => manager!.addFiles([new File([new Uint8Array(size)], "big.bin")]));
+    for (let i = 0; i < 50 && !done.mock.calls.length; i++) await act(async () => { await new Promise(r => realTimeout(r, 5)); });
+  } finally {
+    globalThis.setTimeout = realTimeout;
+  }
+  expect(done).toHaveBeenCalledWith("/");
+  expect(received).toBe(size);
+  expect(calls.filter(c => c.startsWith("PUT")).map(c => c.split("offset=")[1])).toEqual(["0", String(part), String(part + 1000)]);
+  expect(calls).toContain(`GET /api/files/uploads/${manager!.tasks[0].id}`);
+  expect(manager!.tasks[0].status).toBe("completed");
 });
 
 test("Markdown strips scripts, handler attributes, external images and active links", async () => {

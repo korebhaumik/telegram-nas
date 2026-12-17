@@ -13,7 +13,8 @@ from database.session import get_db
 from core.crypto import get_crypto_engine
 from core.cache import ChunkCacheManager
 from core.vfs import VirtualFileSystem, VFSError, public_path
-from core.uploads import UploadService
+from core.uploads import UploadService, AsyncReader
+from core.upload_sessions import UploadSessionStore
 from telegram_driver.client import TelegramStorageClient, TelegramAPIError, TelegramRateLimitError
 
 logger = logging.getLogger(__name__)
@@ -22,6 +23,10 @@ crypto_engine = get_crypto_engine()
 cache_mgr = ChunkCacheManager()
 vfs = VirtualFileSystem(crypto_engine)
 tg_client = TelegramStorageClient()
+
+
+upload_sessions = UploadSessionStore(settings.upload_sessions_dir, settings.UPLOAD_PART_MAX_MB * 1024 * 1024)
+publishing_tasks: dict[str, asyncio.Task] = {}
 
 
 def service(db):
@@ -121,9 +126,89 @@ async def upload_file(file: UploadFile = File(...), parent_path: str = Form("/")
         await file.close()
 
 
+class UploadSessionRequest(BaseModel):
+    upload_id: str
+    filename: str
+    size: int
+    parent_path: str = "/"
+    mime_type: str = "application/octet-stream"
+
+
+def session_view(meta):
+    return {key: meta[key] for key in ("upload_id", "state", "size", "received", "error", "node")} | {
+        "part_size": settings.UPLOAD_PART_MB * 1024 * 1024}
+
+
+@router.post("/uploads")
+async def start_upload_session(req: UploadSessionRequest):
+    """Start a resumable upload; parts are then PUT in order by byte offset."""
+    return session_view(await upload_sessions.create(req.upload_id, req.parent_path, req.filename,
+                                                     req.size, req.mime_type))
+
+
+@router.get("/uploads/{upload_id}")
+async def get_upload_session(upload_id: str):
+    meta = await upload_sessions.get(upload_id)
+    if meta["state"] == "publishing" and upload_id not in publishing_tasks:
+        await upload_sessions.set_state(upload_id, "failed", error="Engine restarted while publishing; upload again")
+        meta = await upload_sessions.get(upload_id)
+    return session_view(meta)
+
+
+@router.put("/uploads/{upload_id}")
+async def put_upload_part(upload_id: str, request: Request, offset: int = Query(..., ge=0)):
+    received = await upload_sessions.append(upload_id, offset, request.stream())
+    return {"upload_id": upload_id, "received": received}
+
+
+@router.post("/uploads/{upload_id}/complete", status_code=202)
+async def complete_upload_session(upload_id: str, db: AsyncSession = Depends(get_db)):
+    """Publish a fully received session in the background; poll GET for the result.
+
+    Publishing re-encrypts and sends every chunk to Telegram, which can outlast
+    a reverse proxy's response timeout, so this returns immediately.
+    """
+    async with upload_sessions.lock(upload_id):
+        meta = await upload_sessions.get(upload_id)
+        if meta["state"] != "receiving":
+            return session_view(meta)
+        if meta["received"] != meta["size"]:
+            raise HTTPException(409, f"Upload incomplete; resume at {meta['received']}")
+        await upload_sessions.set_state(upload_id, "publishing")
+    uploads = service(db)
+
+    async def publish():
+        try:
+            with open(upload_sessions.part_file(upload_id), "rb") as staged:
+                node = await uploads.upload(AsyncReader(staged), meta["parent_path"], meta["filename"],
+                                            meta["mime_type"], upload_id)
+            await upload_sessions.set_state(upload_id, "complete", node=node.to_dict())
+        except TelegramRateLimitError:
+            await upload_sessions.set_state(upload_id, "failed", error="Telegram rate limit exceeded; retry later")
+        except TelegramAPIError as exc:
+            await upload_sessions.set_state(upload_id, "failed", error=f"Telegram storage error ({exc.endpoint}): {exc.description}")
+        except VFSError as exc:
+            await upload_sessions.set_state(upload_id, "failed", error=str(exc))
+        except Exception as exc:
+            logger.exception("Resumable upload %s failed", upload_id)
+            await upload_sessions.set_state(upload_id, "failed", error=f"Upload failed: {type(exc).__name__}")
+        finally:
+            publishing_tasks.pop(upload_id, None)
+
+    publishing_tasks[upload_id] = asyncio.create_task(publish())
+    return session_view(await upload_sessions.get(upload_id))
+
+
 @router.delete("/uploads/{upload_id}")
 async def cancel_upload(upload_id: str, db: AsyncSession = Depends(get_db)):
     cancelled = await service(db).cancel(upload_id)
+    try:
+        meta = await upload_sessions.get(upload_id)
+    except VFSError:
+        meta = None
+    if meta and meta["state"] == "receiving":
+        await upload_sessions.remove(upload_id)
+    # A publishing session is stopped by the cancelled job and then marked failed.
     return {"status": "cancelled" if cancelled else "not_pending"}
 
 
