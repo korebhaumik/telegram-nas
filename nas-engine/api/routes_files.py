@@ -288,9 +288,16 @@ async def _send_open_file(node, lease_id, reader, request, inline):
     async def stream():
         import hashlib
         digest = hashlib.sha256()
+        # Fetch chunk N+1 while chunk N is being sent: at most one extra chunk resident.
+        upcoming = None
         try:
             for index, (chunk, lo, hi) in enumerate(ranges):
-                data = prefetched.pop() if index == 0 else await reader.read_chunk(chunk, key)
+                if index == 0:
+                    data = prefetched.pop()
+                else:
+                    data, upcoming = await upcoming, None
+                if index + 1 < len(ranges):
+                    upcoming = asyncio.create_task(reader.read_chunk(ranges[index + 1][0], key))
                 if not selected:
                     digest.update(data)
                     if index == len(ranges)-1 and node.sha256_hash and digest.hexdigest() != node.sha256_hash:
@@ -302,6 +309,12 @@ async def _send_open_file(node, lease_id, reader, request, inline):
                 view.release()
                 del data, view
         finally:
+            if upcoming is not None:
+                upcoming.cancel()
+                try:
+                    await upcoming
+                except (asyncio.CancelledError, Exception):
+                    pass
             await asyncio.shield(reader.close_read(lease_id))
     if request.method == "HEAD":
         await reader.close_read(lease_id)
