@@ -98,7 +98,7 @@ export default function Sidebar({
   const totalBytes = stats?.storage?.total_bytes || 0;
   const totalFiles = stats?.storage?.total_files || 0;
   const totalChunks = stats?.storage?.total_chunks || 0;
-  const finderMountUrl = getFinderMountUrl(stats);
+  const finderMountUrl = stats ? getFinderMountUrl(stats) : "";
 
   return (
     <>
@@ -257,7 +257,7 @@ export default function Sidebar({
           <div className="flex flex-col min-w-0 pr-2">
             <span className="text-[10px] text-neutral-500 uppercase tracking-wider font-semibold">macOS Finder Mount</span>
             <code className="text-[11px] text-neutral-300 font-mono group-hover:text-cyan-400 transition-colors truncate" title={finderMountUrl}>
-              {finderMountUrl}
+              {finderMountUrl || (stats ? "WebDAV is off" : "Connecting…")}
             </code>
           </div>
           <span className="p-1.5 rounded-md bg-white/5 text-neutral-400 group-hover:text-white transition-colors shrink-0">
