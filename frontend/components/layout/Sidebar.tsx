@@ -17,7 +17,7 @@ import {
   X
 } from "lucide-react";
 import { formatBytes } from "@/lib/utils";
-import { fetchSystemStats, getEffectiveApiUrl, isCustomServerUrlSet, getFinderMountUrl, isLocalUrl } from "@/lib/api";
+import { fetchSystemStats, getEffectiveApiUrl, isCustomServerUrlSet, getFinderMountUrl, isLocalUrl, AuthRequiredError } from "@/lib/api";
 import { SystemStatsResponse } from "@/lib/types";
 import ServerConnectModal from "@/components/modals/ServerConnectModal";
 import LogoMark from "./LogoMark";
@@ -46,6 +46,7 @@ export default function Sidebar({
   const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
   const [customServerActive, setCustomServerActive] = useState(false);
   const [effectiveUrl, setEffectiveUrl] = useState("");
+  const [needsSignIn, setNeedsSignIn] = useState(false);
   const request = useRef<AbortController | null>(null);
 
   const loadStats = async () => {
@@ -53,10 +54,11 @@ export default function Sidebar({
     const controller = new AbortController();
     request.current = controller;
     fetchSystemStats(controller.signal)
-      .then(data => { if (!controller.signal.aborted) setStats(data); })
+      .then(data => { if (!controller.signal.aborted) { setStats(data); setNeedsSignIn(false); } })
       .catch((err) => {
         if (controller.signal.aborted) return;
-        console.error("Failed to load stats in sidebar:", err);
+        setNeedsSignIn(err instanceof AuthRequiredError);
+        if (!(err instanceof AuthRequiredError)) console.error("Failed to load stats in sidebar:", err);
         setStats(null);
       });
     setCustomServerActive(isCustomServerUrlSet());
@@ -128,9 +130,9 @@ export default function Sidebar({
                   Telegram<span className="text-cyan-400">NAS</span>
                 </h1>
                 <div className="flex items-center gap-1.5 mt-0.5">
-                  <span className={`w-1.5 h-1.5 rounded-full ${stats ? "bg-cyan-400 shadow-[0_0_6px_var(--mint)]" : "bg-rose-400"}`}></span>
+                  <span className={`w-1.5 h-1.5 rounded-full ${stats ? "bg-cyan-400 shadow-[0_0_6px_var(--mint)]" : needsSignIn ? "bg-amber-300" : "bg-rose-400"}`}></span>
                   <span className="text-[10px] text-neutral-400 font-medium tracking-wide uppercase">
-                    {stats ? `${stats.config.encryption_mode.replace("_", "-")} · ${stats.status}` : "Disconnected"}
+                    {stats ? `${stats.config.encryption_mode.replace("_", "-")} · ${stats.status}` : needsSignIn ? "Sign-in needed" : "Disconnected"}
                   </span>
                 </div>
               </div>
