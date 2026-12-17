@@ -4,6 +4,7 @@ import io
 from dataclasses import dataclass
 from typing import AsyncGenerator, Generator, BinaryIO, Optional, Tuple, List, Any
 from core.crypto import CryptoEngine
+from core import segments
 
 
 @dataclass
@@ -15,6 +16,7 @@ class PreparedChunk:
     tag: bytes
     encrypted_data: bytes
     sha256_hash: str
+    format_version: int = segments.FORMAT_SINGLE
 
 
 class FileChunker:
@@ -27,6 +29,12 @@ class FileChunker:
         self.crypto_engine = crypto_engine
         self.chunk_size_bytes = chunk_size_bytes
         self.last_async_overall_hash: Optional[str] = None
+
+    def _seal(self, data, file_key):
+        """Per-file keys get segmented chunks; plaintext vaults and master-key callers keep format 1."""
+        if file_key:
+            return (*segments.seal(file_key, data), segments.FORMAT_SEGMENTED)
+        return (*self.crypto_engine.encrypt_chunk(data, key=file_key), segments.FORMAT_SINGLE)
 
     def chunk_stream(
         self, stream: BinaryIO, file_key: Optional[bytes] = None, chunk_size_bytes: Optional[int] = None
@@ -46,7 +54,7 @@ class FileChunker:
 
             overall_hasher.update(raw_chunk)
             chunk_hasher = hashlib.sha256(raw_chunk)
-            encrypted_payload, iv, tag = self.crypto_engine.encrypt_chunk(raw_chunk, key=file_key)
+            encrypted_payload, iv, tag, version = self._seal(raw_chunk, file_key)
 
             yield PreparedChunk(
                 chunk_index=chunk_idx,
@@ -56,6 +64,7 @@ class FileChunker:
                 tag=tag,
                 encrypted_data=encrypted_payload,
                 sha256_hash=chunk_hasher.hexdigest(),
+                format_version=version,
             )
             chunk_idx += 1
 
@@ -81,9 +90,9 @@ class FileChunker:
             def seal(data):
                 # Hashing and encryption both stay off the event loop on low-vCPU hosts.
                 overall_hasher.update(data)
-                return hashlib.sha256(data).hexdigest(), *self.crypto_engine.encrypt_chunk(data, key=file_key)
+                return hashlib.sha256(data).hexdigest(), *self._seal(data, file_key)
 
-            chunk_hash, encrypted_payload, iv, tag = await asyncio.to_thread(seal, raw_chunk)
+            chunk_hash, encrypted_payload, iv, tag, version = await asyncio.to_thread(seal, raw_chunk)
             plaintext_size = len(raw_chunk)
             # Release the plaintext before the next read so only one copy is resident.
             del raw_chunk
@@ -96,6 +105,7 @@ class FileChunker:
                 tag=tag,
                 encrypted_data=encrypted_payload,
                 sha256_hash=chunk_hash,
+                format_version=version,
             )
             del encrypted_payload
             chunk_idx += 1

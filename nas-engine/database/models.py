@@ -10,6 +10,7 @@ from sqlalchemy import (
     ForeignKey,
     LargeBinary,
     Text,
+    text,
     Index,
 )
 from sqlalchemy.orm import declarative_base, relationship
@@ -100,6 +101,8 @@ class FileChunk(Base):
     iv = Column(LargeBinary, nullable=False)
     tag = Column(LargeBinary, nullable=False)
     sha256_hash = Column(String(64), nullable=False)
+    # 1: one AES-GCM unit per chunk. 2: sealed 1 MiB segments (core/segments.py).
+    format_version = Column(Integer, nullable=False, default=1, server_default=text("1"))
 
     node = relationship("FileNode", back_populates="chunks")
 

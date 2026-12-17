@@ -1,5 +1,6 @@
 """Durable staged uploads shared by every ingestion interface."""
 import asyncio
+import contextlib
 import hashlib
 import json
 from uuid import uuid4
@@ -9,6 +10,10 @@ from core.chunker import FileChunker
 from database.identity import allocate_node_id
 from core.vfs import VirtualFileSystem, VFSError, validate_name, public_path
 from config import settings
+from core import segments
+from telegram_driver.client import TelegramAPIError
+
+STREAM_PIECE_BYTES = 1024 * 1024
 
 
 class AsyncReader:
@@ -73,7 +78,8 @@ class UploadService:
                 entry = {"chunk_index": chunk.chunk_index, "tg_file_id": file_id,
                          "tg_message_id": message_id, "plaintext_size": chunk.plaintext_size,
                          "encrypted_size": chunk.encrypted_size, "iv": chunk.iv.hex(),
-                         "tag": chunk.tag.hex(), "sha256_hash": chunk.sha256_hash}
+                         "tag": chunk.tag.hex(), "sha256_hash": chunk.sha256_hash,
+                         "format_version": chunk.format_version}
                 manifest.append(entry)
                 # Persist remote identity before caching/other optional work.
                 async with self.sessions() as session:
@@ -243,25 +249,125 @@ class UploadService:
 
     async def verify_file(self, node):
         chunks = sorted(node.chunks, key=lambda c: c.chunk_index)
-        if node.size < 0 or any(c.plaintext_size <= 0 or c.encrypted_size <= 0 or len(c.iv) != 12 or len(c.tag) != 16 for c in chunks) or [c.chunk_index for c in chunks] != list(range(len(chunks))) or sum(c.plaintext_size for c in chunks) != node.size:
+        def bad_format(c):
+            version = c.format_version or segments.FORMAT_SINGLE
+            if version == segments.FORMAT_SEGMENTED:
+                return c.encrypted_size != segments.encrypted_size(c.plaintext_size)
+            return version != segments.FORMAT_SINGLE
+        if node.size < 0 or any(c.plaintext_size <= 0 or c.encrypted_size <= 0 or len(c.iv) != 12 or len(c.tag) != 16 or bad_format(c) for c in chunks) or [c.chunk_index for c in chunks] != list(range(len(chunks))) or sum(c.plaintext_size for c in chunks) != node.size:
             raise VFSError("Incomplete or corrupt chunk manifest", 422)
         return chunks
 
+    def open_payload(self, chunk, payload, key):
+        """Verifies and decrypts a whole stored chunk of either format."""
+        if len(payload) != chunk.encrypted_size:
+            raise ValueError("Chunk size mismatch")
+        if (chunk.format_version or segments.FORMAT_SINGLE) == segments.FORMAT_SEGMENTED:
+            plain = segments.open_payload(key, chunk.iv, chunk.plaintext_size, payload)
+        else:
+            plain = self.crypto.decrypt_chunk(payload, chunk.iv, key=key)
+        if len(plain) != chunk.plaintext_size or hashlib.sha256(plain).hexdigest() != chunk.sha256_hash:
+            raise ValueError("Chunk size or hash mismatch")
+        return plain
+
     async def read_chunk(self, chunk, key):
+        """Returns a whole verified chunk."""
+        if (chunk.format_version or segments.FORMAT_SINGLE) == segments.FORMAT_SEGMENTED:
+            plain = b"".join([piece async for piece in self.iter_range(chunk, key, 0, chunk.plaintext_size - 1)])
+            if hashlib.sha256(plain).hexdigest() != chunk.sha256_hash:
+                await self.cache.remove_chunk(chunk.tg_file_id)
+                raise VFSError("File chunk integrity verification failed", 422)
+            return plain
+        return await self._read_single(chunk, key)
+
+    @staticmethod
+    async def slices(data, lo, hi):
+        """Bytes lo..hi of an already verified chunk, in bounded pieces instead of one big copy."""
+        view = memoryview(data)
+        try:
+            for position in range(lo, hi + 1, STREAM_PIECE_BYTES):
+                yield bytes(view[position:min(hi + 1, position + STREAM_PIECE_BYTES)])
+        finally:
+            view.release()
+
+    async def iter_range(self, chunk, key, lo, hi):
+        """Yields verified plaintext for bytes lo..hi of a chunk, in pieces of at most 1 MiB.
+
+        Format-2 chunks are read segment by segment: from the cache when present,
+        otherwise with a ranged download of just the covering segments, and each
+        segment is released only after it authenticates.
+        """
+        if (chunk.format_version or segments.FORMAT_SINGLE) != segments.FORMAT_SEGMENTED:
+            async for piece in self.slices(await self._read_single(chunk, key), lo, hi):
+                yield piece
+            return
+        size = chunk.plaintext_size
+        index, last = lo // segments.SEGMENT_BYTES, hi // segments.SEGMENT_BYTES
+
+        def piece(plain, at):
+            start = at * segments.SEGMENT_BYTES
+            return plain[max(lo, start) - start:min(hi, start + len(plain) - 1) - start + 1]
+
+        def unseal(at, sealed):
+            return segments.open_segment(key, chunk.iv, at, size, sealed)
+
+        while index <= last:  # Cached segments first; a bad cache entry falls back to Telegram.
+            _, _, start, length = segments.segment_span(index, size)
+            sealed = await self.cache.read_range(chunk.tg_file_id, start, length)
+            if sealed is None or len(sealed) != length:
+                break
+            try:
+                plain = await asyncio.to_thread(unseal, index, sealed)
+            except Exception:
+                await self.cache.remove_chunk(chunk.tg_file_id)
+                break
+            yield piece(plain, index)
+            index += 1
+
+        failures = 0
+        while index <= last:
+            # Only a download of the whole chunk is worth caching.
+            pending = self.cache.begin_put(chunk.tg_file_id) if index == 0 and last == segments.segment_count(size) - 1 else None
+            first = segments.segment_span(index, size)[2]
+            final = segments.segment_span(last, size)
+            buffer = bytearray()
+            try:
+                async with contextlib.aclosing(self.tg.stream_range(chunk.tg_file_id, first, final[2] + final[3] - 1)) as stream:
+                    async for data in stream:
+                        buffer += data
+                        while index <= last and len(buffer) >= segments.segment_span(index, size)[3]:
+                            length = segments.segment_span(index, size)[3]
+                            sealed = bytes(buffer[:length])
+                            del buffer[:length]
+                            try:
+                                plain = await asyncio.to_thread(unseal, index, sealed)
+                            except Exception as exc:
+                                raise VFSError("File chunk integrity verification failed", 422) from exc
+                            if pending:
+                                await pending.write(sealed)
+                            yield piece(plain, index)
+                            index += 1
+                if index <= last:
+                    raise VFSError("File chunk integrity verification failed", 422)
+                if pending:
+                    await pending.commit()
+            except TelegramAPIError:
+                failures += 1
+                if failures >= 5:
+                    raise
+                await asyncio.sleep(2 ** failures)  # Resume from the first unread segment.
+            finally:
+                if pending:
+                    await pending.discard()
+
+    async def _read_single(self, chunk, key):
         data = await self.cache.get_chunk(chunk.tg_file_id)
         for attempt in range(2):
             cached = data is not None
             if data is None:
                 data = await self.tg.download_chunk(chunk.tg_file_id)
             try:
-                def open_chunk(payload):
-                    if len(payload) != chunk.encrypted_size:
-                        raise ValueError("Chunk size mismatch")
-                    plain = self.crypto.decrypt_chunk(payload, chunk.iv, key=key)
-                    if len(plain) != chunk.plaintext_size or hashlib.sha256(plain).hexdigest() != chunk.sha256_hash:
-                        raise ValueError("Chunk size or hash mismatch")
-                    return plain
-                plain = await asyncio.to_thread(open_chunk, data)
+                plain = await asyncio.to_thread(self.open_payload, chunk, data, key)
                 if not cached:
                     await self.cache.put_chunk(chunk.tg_file_id, data)
                 return plain

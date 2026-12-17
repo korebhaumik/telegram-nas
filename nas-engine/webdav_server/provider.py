@@ -58,6 +58,14 @@ def is_os_metadata_file(name):
     return name.startswith("._") or name in OS_METADATA_FILES
 
 
+async def _next_piece(stream):
+    return await anext(stream, None)  # None marks the end; a sentinel crosses threads safely.
+
+
+async def _close_stream(stream):
+    await stream.aclose()
+
+
 class ChunkReader(io.RawIOBase):
     """Seekable bounded-memory reader used by WsgiDAV's range support."""
     def __init__(self, node, service, lease_id):
@@ -68,6 +76,8 @@ class ChunkReader(io.RawIOBase):
         self.key = service.crypto.unwrap_file_key(node.encrypted_cek, node.cek_iv) if node.encrypted_cek is not None else None
         self.position = 0
         self.cached_index, self.cached_data = None, None
+        # Format-2 chunks: one open segment stream per reader, resumed by sequential reads.
+        self.window = None  # (chunk index, plaintext offset of window[3], stream, buffer)
         self.offsets = []
         offset = 0
         for chunk in self.chunks:
@@ -101,13 +111,43 @@ class ChunkReader(io.RawIOBase):
             offset = self.offsets[index]
             if offset + chunk.plaintext_size <= self.position or offset >= end:
                 continue
-            if self.cached_index != index:
-                self.cached_data = run_async(self.service.read_chunk(chunk, self.key))
-                self.cached_index = index
             lo, hi = self.position - offset, min(end-offset, chunk.plaintext_size)
-            output.extend(self.cached_data[lo:hi])
+            if (chunk.format_version or 1) == 2:
+                output.extend(self._read_segmented(index, chunk, lo, hi))
+            else:
+                if self.cached_index != index:
+                    self.cached_data = run_async(self.service.read_chunk(chunk, self.key))
+                    self.cached_index = index
+                output.extend(self.cached_data[lo:hi])
             self.position = offset + hi
         return bytes(output)
+
+    def _read_segmented(self, index, chunk, lo, hi):
+        """Bytes lo..hi-1 of a format-2 chunk without decoding it whole."""
+        output = bytearray()
+        while lo < hi:
+            if self.window and self.window[0] == index and self.window[1] <= lo < self.window[1] + len(self.window[3]):
+                _, start, _, buffer = self.window
+                taken = buffer[lo - start:hi - start]
+                output.extend(taken)
+                lo += len(taken)
+                continue
+            if not (self.window and self.window[0] == index and self.window[1] + len(self.window[3]) == lo):
+                self._close_window()
+                stream = self.service.iter_range(chunk, self.key, lo, chunk.plaintext_size - 1)
+                self.window = (index, lo, stream, b"")
+            _, start, stream, buffer = self.window
+            piece = run_async(_next_piece(stream))
+            if piece is None:
+                self._close_window()
+                break
+            self.window = (index, start + len(buffer), stream, piece)
+        return bytes(output)
+
+    def _close_window(self):
+        if self.window:
+            stream, self.window = self.window[2], None
+            run_async(_close_stream(stream))
 
     def readinto(self, buffer):
         data = self.read(len(buffer))
@@ -116,6 +156,7 @@ class ChunkReader(io.RawIOBase):
 
     def close(self):
         if not self.closed:
+            self._close_window()
             run_async(self.service.close_read(self.lease_id))
         self.cached_data = None
         super().close()
@@ -241,7 +282,7 @@ class ResourceMetadata:
                     for c in n.chunks:
                         session.add(FileChunk(node_id=clone.id, chunk_index=c.chunk_index, tg_file_id=c.tg_file_id,
                             tg_message_id=c.tg_message_id, plaintext_size=c.plaintext_size, encrypted_size=c.encrypted_size,
-                            iv=c.iv, tag=c.tag, sha256_hash=c.sha256_hash))
+                            iv=c.iv, tag=c.tag, sha256_hash=c.sha256_hash, format_version=c.format_version))
                 await session.commit()
             return True
         return run_async(copy())

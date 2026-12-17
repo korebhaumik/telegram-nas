@@ -24,6 +24,10 @@ def get_request(path):
 @pytest.fixture
 async def stored(vault, monkeypatch):
     monkeypatch.setattr(settings, "CHUNK_SIZE_MB", 1)
+    # Prefetch applies to format-1 chunks; format-2 chunks stream segment by segment.
+    from core import segments
+    from core.chunker import FileChunker
+    monkeypatch.setattr(FileChunker, "_seal", lambda self, data, key: (*self.crypto_engine.encrypt_chunk(data, key=key), segments.FORMAT_SINGLE))
     monkeypatch.setattr(files, "cache_mgr", vault.cache)
     monkeypatch.setattr(files, "tg_client", vault.tg)
     payload = os.urandom(4 * MIB + 100)

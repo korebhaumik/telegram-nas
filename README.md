@@ -13,6 +13,7 @@ Personal NAS with a Python storage engine, Telegram blob storage, a Next.js dash
 - Authenticated, versioned recovery headers containing salt and KDF parameters; offline transactional restoration.
 - Dashboard authentication, server-scoped sessions, read-only media tokens, sanitized Markdown, isolated active-content downloads, and stale-request cancellation.
 - Hosted-compatible **19 MiB** chunks: Telegram's hosted **download** limit is 20 MB, despite its larger upload limit.
+- Encrypted chunks are sealed as 1 MiB segments, so downloads stream verified data as it arrives and a seek or range read fetches only the segments it needs. Files uploaded before this change keep their original format and stay readable.
 
 ## Install and run
 

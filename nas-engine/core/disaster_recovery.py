@@ -34,7 +34,7 @@ class DisasterRecovery:
                 item.update({"encrypted_cek": n.encrypted_cek.hex() if n.encrypted_cek is not None else None,
                              "cek_iv": n.cek_iv.hex() if n.cek_iv is not None else None,
                              "original_path": n.original_path, "trash_origin": n.trash_origin,
-                             "chunks": [{key: getattr(c, key) for key in ("chunk_index", "tg_file_id", "tg_message_id", "plaintext_size", "encrypted_size", "sha256_hash")} |
+                             "chunks": [{key: getattr(c, key) for key in ("chunk_index", "tg_file_id", "tg_message_id", "plaintext_size", "encrypted_size", "sha256_hash", "format_version")} |
                                         {"iv": c.iv.hex(), "tag": c.tag.hex()} for c in n.chunks]})
                 output.append(item)
             retained = list((await session.scalars(select(BackupReference))).all())

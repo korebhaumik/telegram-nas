@@ -138,6 +138,31 @@ class ChunkCacheManager:
         except OSError as exc:
             logger.warning("Cache write failed (remote data remains authoritative): %s", exc)
 
+    async def read_range(self, identifier, start, length):
+        """Reads part of a cached chunk without loading the rest; None if absent."""
+        def read():
+            path = self._get_chunk_path(identifier)
+            try:
+                with open(path, "rb") as source:
+                    size = os.fstat(source.fileno()).st_size
+                    source.seek(start)
+                    data = source.read(length)
+            except OSError:
+                self._index.discard(path.name)
+                return None
+            try:
+                os.utime(path, None)
+            except OSError:
+                pass
+            self._index.ensure_loaded()
+            self._index.touch(path.name, size)
+            return data
+        return await asyncio.to_thread(read)
+
+    def begin_put(self, identifier):
+        """Writes a chunk incrementally; it only becomes visible on commit()."""
+        return PendingChunk(self, identifier)
+
     async def remove_chunk(self, identifier):
         def remove():
             path = self._get_chunk_path(identifier)
@@ -189,3 +214,60 @@ class ChunkCacheManager:
                     (self.chunks_dir / name).unlink(missing_ok=True)
                     del index.entries[name]
                     index.total -= size
+
+
+class PendingChunk:
+    """A cache entry filled while streaming, so a cold read never holds a whole chunk."""
+    def __init__(self, manager, identifier):
+        self.manager, self.identifier = manager, identifier
+        self.file = self.temp = None
+        self.failed = False
+        self.size = 0
+
+    async def write(self, data):
+        def append():
+            if self.file is None:
+                self.manager.chunks_dir.mkdir(parents=True, exist_ok=True)
+                fd, self.temp = tempfile.mkstemp(dir=self.manager.chunks_dir, prefix=".pending-")
+                self.file = os.fdopen(fd, "wb")
+            self.file.write(data)
+            self.size += len(data)
+        if self.failed:
+            return
+        try:
+            await asyncio.to_thread(append)
+        except OSError as exc:
+            logger.warning("Cache write failed (remote data remains authoritative): %s", exc)
+            self.failed = True
+            await self.discard()
+
+    async def commit(self):
+        def finish():
+            manager = self.manager
+            manager._index.ensure_loaded()
+            self.file.close()
+            path = manager._get_chunk_path(self.identifier)
+            os.replace(self.temp, path)
+            manager._index.set(path.name, self.size)
+            if manager._index.total > manager.max_size_bytes:
+                manager._prune()
+        if self.failed or self.file is None:
+            return
+        try:
+            await asyncio.to_thread(finish)
+        except OSError as exc:
+            logger.warning("Cache write failed (remote data remains authoritative): %s", exc)
+        finally:
+            await self.discard()
+
+    async def discard(self):
+        file, temp = self.file, self.temp
+        self.file = self.temp = None
+        if file is None and not temp:
+            return
+        def drop():
+            if file is not None and not file.closed:
+                file.close()
+            if temp:
+                Path(temp).unlink(missing_ok=True)
+        await asyncio.to_thread(drop)
