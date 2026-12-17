@@ -75,5 +75,4 @@ export interface UploadTask {
   progress: number;
   status: "queued" | "encrypting" | "uploading" | "completed" | "failed";
   error?: string;
-  xhr?: XMLHttpRequest;
 }

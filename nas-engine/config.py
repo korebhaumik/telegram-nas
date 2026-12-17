@@ -66,6 +66,10 @@ class Settings(BaseSettings):
     SYNC_FOLDER_PATH: str = "~/TelegramNAS_Sync"
     BACKUP_INTERVAL_HOURS: int = 0
     MAX_CONCURRENT_UPLOADS: int = 3
+    # Resumable dashboard uploads: advertised part size, hard per-part cap, idle expiry.
+    UPLOAD_PART_MB: int = 8
+    UPLOAD_PART_MAX_MB: int = 64
+    UPLOAD_SESSION_TTL_HOURS: int = 24
 
     model_config = SettingsConfigDict(
         env_file=os.environ.get("NAS_ENV_FILE", str(BASE_DIR / ".env")),
@@ -113,6 +117,10 @@ class Settings(BaseSettings):
         if not self.DATABASE_URL.startswith("sqlite+aiosqlite:///") or self.DATABASE_URL.endswith(":memory:"):
             return BASE_DIR / "data"
         return Path(self.DATABASE_URL.removeprefix("sqlite+aiosqlite:///")).expanduser().resolve().parent
+
+    @property
+    def upload_sessions_dir(self) -> Path:
+        return self.vault_dir / "upload-sessions"
 
     @property
     def resolved_cache_dir(self) -> Path:
