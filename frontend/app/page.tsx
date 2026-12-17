@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import Sidebar from "@/components/layout/Sidebar";
 import Header from "@/components/layout/Header";
-import VaultIntro from "@/components/layout/VaultIntro";
 import FileGrid from "@/components/files/FileGrid";
 import FileRowList from "@/components/files/FileRowList";
 import DropZoneOverlay from "@/components/upload/DropZoneOverlay";
@@ -190,8 +189,7 @@ export default function DashboardPage({ initialPath = "/" }: { initialPath?: str
         />
 
         <main className="workspace-main relative">
-          <VaultIntro items={items} path={currentPath} query={searchQuery} loading={initialLoading} error={!!loadError} />
-          <div className="section-heading"><h2>{searchQuery ? "Search results" : "Your collection"}</h2><span>{initialLoading || loadError ? "VAULT / EXPLORER" : `${items.length} items`}</span></div>
+          <div className="section-heading"><h2>{searchQuery ? `Results for “${searchQuery}”` : "Your collection"}</h2><span>{initialLoading || loadError ? "VAULT / EXPLORER" : `${items.length} items`}</span></div>
           {/* Subtle navigation loading progress bar */}
           {isNavigating && (
             <div className="absolute top-0 left-0 right-0 h-0.5 z-30 bg-gradient-to-r from-cyan-400 via-emerald-400 to-indigo-500 animate-pulse pointer-events-none" />

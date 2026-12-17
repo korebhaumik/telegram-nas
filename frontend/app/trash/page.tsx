@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import Sidebar from "@/components/layout/Sidebar";
 import Header from "@/components/layout/Header";
-import VaultIntro from "@/components/layout/VaultIntro";
 import FileGrid from "@/components/files/FileGrid";
 import FileRowList from "@/components/files/FileRowList";
 import { DeleteConfirmModal } from "@/components/modals/ActionModals";
@@ -73,8 +72,7 @@ export default function TrashPage() {
           searchQuery={searchQuery} onSearchChange={setSearchQuery} viewMode={viewMode} onViewModeChange={setViewMode}
           onOpenNewFolderModal={() => {}} onFilesSelected={() => {}} isTrashView onOpenMobileSidebar={() => setMobileSidebarOpen(true)} />
         <main className="workspace-main">
-          <VaultIntro items={items} trash query={searchQuery} loading={loading} error={!!error} />
-          <div className="section-heading"><h2>Deleted collection</h2><span>RECOVER / RELEASE</span></div>
+          <div className="section-heading"><h2>{searchQuery ? `Results for “${searchQuery}” in Trash` : "Deleted collection"}</h2><span>RECOVER / RELEASE</span></div>
           {loading ? <div className="p-12 flex justify-center"><Loader2 className="animate-spin" /></div>
             : error ? <div className="p-8 text-rose-300">{error}<button className="ml-4" onClick={() => void load()}>Retry</button></div>
             : viewMode === "grid" ? <FileGrid {...props} /> : <FileRowList {...props} />}
