@@ -102,7 +102,8 @@ export default function SystemPage() {
     return `${secs}s`;
   };
 
-  const finderMountUrl = getFinderMountUrl(stats);
+  // Depends on window.location: derive it only after stats load so server and client markup match.
+  const finderMountUrl = stats ? getFinderMountUrl(stats) : "";
 
   return (
     <div className="app-shell">
