@@ -286,7 +286,7 @@ from fastapi.middleware.cors import CORSMiddleware
 # Initialize FastAPI app
 app = FastAPI(
     title="Telegram-NAS",
-    description="Zero-Knowledge Encrypted Cloud Storage & WebNAS backed by Telegram",
+    description="Engine-side encrypted cloud storage and WebNAS backed by Telegram",
     version="1.0.0",
     lifespan=lifespan,
 )

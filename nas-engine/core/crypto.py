@@ -100,7 +100,7 @@ def get_crypto_engine(
 
 class CryptoEngine:
     """
-    Client-side zero-knowledge encryption engine supporting configurable modes:
+    Engine-side encryption (the engine holds the master key) supporting configurable modes:
     - 'aes_256' (default): AES-256-GCM + 100,000 PBKDF2 iterations
     - 'aes_128' / 'fast': AES-128-GCM + 2,000 PBKDF2 iterations (~40% faster, low CPU)
     - 'none': Plaintext passthrough (0% CPU encryption overhead)

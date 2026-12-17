@@ -1,7 +1,7 @@
 [project]
 name = "telegram-nas"
 version = "0.1.0"
-description = "Zero-Knowledge Encrypted Cloud Storage & WebNAS backed by Telegram"
+description = "Engine-side encrypted cloud storage and WebNAS backed by Telegram"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
