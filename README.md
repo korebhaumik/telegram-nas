@@ -69,6 +69,23 @@ Use Finder → Connect to Server (`Cmd+K`) → `http://127.0.0.1:8080/webdav`, w
 
 Enable authentication with `WEB_AUTH_ENABLED=true`, set unique credentials, terminate HTTPS at a trusted reverse proxy, and configure exact CORS origins. Remote dashboard login refuses plain HTTP, including LAN `.local` names. Forward WebDAV methods and its `Destination` header correctly. Do not publicly expose an unauthenticated engine through the frontend's proxy. The minimal `/api/system/health` readiness endpoint is always public; files, stats, and mutations are protected when authentication is enabled.
 
+### Docker deployment
+
+`nas-engine/Dockerfile` installs the exact versions in `uv.lock` (no test packages), runs as the unprivileged user `nas` (UID/GID 10001), and keeps all state in the `/app/data` volume. Its healthcheck calls `/api/system/health`, so the container reports unhealthy while Telegram is unreachable.
+
+```bash
+docker build -t telegram-nas nas-engine
+docker run -d --name telegram-nas -p 8080:8080 --env-file nas-engine/.env -v telegram-nas-data:/app/data telegram-nas
+```
+
+Volumes created by older images were written as root. Before starting the new image on one, change its owner once:
+
+```bash
+docker run --rm -v telegram-nas-data:/app/data alpine chown -R 10001:10001 /app/data
+```
+
+For a host bind mount, run `sudo chown -R 10001:10001 <host-path>` instead. On Northflank or another platform with a persistent disk, run the same `chown` from a one-off root job, or the engine will fail to open its database.
+
 ## Existing-vault upgrade: preserve data first
 
 1. Stop the engine. Copy the **entire vault**, database, original salt file, crypto settings, and cache to independent storage. Protect the master password and retain the original bot identity/channel.
