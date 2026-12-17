@@ -18,29 +18,29 @@ interface FileIconProps {
 
 export default function FileIcon({ item, className = "w-6 h-6" }: FileIconProps) {
   if (item.is_directory) {
-    return <Folder className={`${className} text-cyan-400 fill-cyan-400/20`} />;
+    return <Folder className={`${className} text-cyan-400 fill-cyan-400/15`} />;
   }
 
   const mime = item.mime_type?.toLowerCase() || "";
   const ext = item.name.split(".").pop()?.toLowerCase() || "";
 
   if (mime.startsWith("image/") || ["jpg", "jpeg", "png", "gif", "webp", "svg", "bmp"].includes(ext)) {
-    return <ImageIcon className={`${className} text-emerald-400 fill-emerald-400/10`} />;
+    return <ImageIcon className={`${className} text-[#8fe3b9] fill-[#8fe3b9]/10`} />;
   }
   if (mime.startsWith("video/") || ["mp4", "mkv", "webm", "mov", "avi"].includes(ext)) {
-    return <Film className={`${className} text-indigo-400 fill-indigo-400/10`} />;
+    return <Film className={`${className} text-[#9fd8de] fill-[#9fd8de]/10`} />;
   }
   if (mime.startsWith("audio/") || ["mp3", "wav", "ogg", "flac", "m4a", "aac"].includes(ext)) {
-    return <Music className={`${className} text-fuchsia-400 fill-fuchsia-400/10`} />;
+    return <Music className={`${className} text-[#c9b8ef] fill-[#c9b8ef]/10`} />;
   }
   if (["zip", "tar", "gz", "rar", "7z", "bz2"].includes(ext)) {
-    return <Archive className={`${className} text-amber-400 fill-amber-400/10`} />;
+    return <Archive className={`${className} text-[#e9cf94] fill-[#e9cf94]/10`} />;
   }
   if (["py", "ts", "tsx", "js", "jsx", "html", "css", "json", "yaml", "yml", "sh", "sql"].includes(ext)) {
-    return <Code className={`${className} text-sky-400 fill-sky-400/10`} />;
+    return <Code className={`${className} text-[#9cc8ec] fill-[#9cc8ec]/10`} />;
   }
   if (mime.includes("pdf") || ext === "pdf") {
-    return <FileText className={`${className} text-rose-400 fill-rose-400/10`} />;
+    return <FileText className={`${className} text-[#f0a7ad] fill-[#f0a7ad]/10`} />;
   }
 
   return <File className={`${className} text-neutral-400`} />;

@@ -22,6 +22,9 @@ import { SystemStatsResponse } from "@/lib/types";
 import ServerConnectModal from "@/components/modals/ServerConnectModal";
 import LogoMark from "./LogoMark";
 
+const NAV_ACTIVE = "bg-cyan-500/10 text-cyan-400 border border-cyan-500/20";
+const NAV_IDLE = "text-neutral-400 hover:text-neutral-200 hover:bg-white/[0.03] border border-transparent";
+
 interface SidebarProps {
   currentPath?: string;
   onNavigate?: (path: string) => void;
@@ -110,7 +113,7 @@ export default function Sidebar({
         />
       )}
 
-      <aside aria-label="Main navigation" className={`vault-sidebar fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] md:relative md:w-64 flex flex-col justify-between p-4 glass-panel border-r border-white/5 select-none transition-transform duration-300 ease-in-out bg-[#0c0d14]/95 md:bg-transparent ${
+      <aside aria-label="Main navigation" className={`vault-sidebar fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] md:relative md:w-64 flex flex-col justify-between p-4 glass-panel border-r border-white/5 select-none transition-transform duration-300 ease-in-out bg-[#0e181b] md:bg-transparent ${
         mobileOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full invisible md:visible md:translate-x-0"
       }`}>
         {/* Brand Header */}
@@ -125,9 +128,9 @@ export default function Sidebar({
                   Telegram<span className="text-cyan-400">NAS</span>
                 </h1>
                 <div className="flex items-center gap-1.5 mt-0.5">
-                  <span className={`w-1.5 h-1.5 rounded-full ${stats ? "bg-emerald-400" : "bg-neutral-500"}`}></span>
+                  <span className={`w-1.5 h-1.5 rounded-full ${stats ? "bg-cyan-400 shadow-[0_0_6px_var(--mint)]" : "bg-rose-400"}`}></span>
                   <span className="text-[10px] text-neutral-400 font-medium tracking-wide uppercase">
-                    {stats ? `${stats.config.encryption_mode} · ${stats.status}` : "Disconnected"}
+                    {stats ? `${stats.config.encryption_mode.replace("_", "-")} · ${stats.status}` : "Disconnected"}
                   </span>
                 </div>
               </div>
@@ -150,12 +153,10 @@ export default function Sidebar({
               href="/"
               onClick={() => handleLinkClick("/")}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${
-                isAllFiles 
-                  ? "bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 shadow-[0_0_15px_rgba(6,182,212,0.1)]" 
-                  : "text-neutral-400 hover:text-neutral-200 hover:bg-white/[0.03]"
+                isAllFiles ? NAV_ACTIVE : NAV_IDLE
               }`}
             >
-              <Folder className={`w-4 h-4 ${isAllFiles ? "text-cyan-400" : "text-neutral-400"}`} />
+              <Folder className={`w-4 h-4 ${isAllFiles ? "text-cyan-400" : "text-neutral-500"}`} />
               <span>All Files</span>
             </Link>
 
@@ -163,12 +164,10 @@ export default function Sidebar({
               href="/inbox"
               onClick={() => handleLinkClick("/Inbox")}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${
-                isInbox 
-                  ? "bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 shadow-[0_0_15px_rgba(6,182,212,0.1)]" 
-                  : "text-neutral-400 hover:text-neutral-200 hover:bg-white/[0.03]"
+                isInbox ? NAV_ACTIVE : NAV_IDLE
               }`}
             >
-              <Inbox className={`w-4 h-4 ${isInbox ? "text-cyan-400" : "text-neutral-400"}`} />
+              <Inbox className={`w-4 h-4 ${isInbox ? "text-cyan-400" : "text-neutral-500"}`} />
               <span>Inbox</span>
             </Link>
 
@@ -176,26 +175,22 @@ export default function Sidebar({
               href="/trash"
               onClick={() => handleLinkClick()}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${
-                isTrash 
-                  ? "bg-rose-500/10 text-rose-400 border border-rose-500/20 shadow-[0_0_15px_rgba(244,63,94,0.1)]" 
-                  : "text-neutral-400 hover:text-neutral-200 hover:bg-white/[0.03]"
+                isTrash ? NAV_ACTIVE : NAV_IDLE
               }`}
             >
-              <Trash2 className={`w-4 h-4 ${isTrash ? "text-rose-400" : "text-neutral-400"}`} />
-              <span>Trash Bin</span>
+              <Trash2 className={`w-4 h-4 ${isTrash ? "text-cyan-400" : "text-neutral-500"}`} />
+              <span>Trash</span>
             </Link>
 
             <Link
               href="/system"
               onClick={() => handleLinkClick()}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${
-                isSystem 
-                  ? "bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 shadow-[0_0_15px_rgba(99,102,241,0.1)]" 
-                  : "text-neutral-400 hover:text-neutral-200 hover:bg-white/[0.03]"
+                isSystem ? NAV_ACTIVE : NAV_IDLE
               }`}
             >
-              <Activity className={`w-4 h-4 ${isSystem ? "text-indigo-400" : "text-neutral-400"}`} />
-              <span>System Telemetry</span>
+              <Activity className={`w-4 h-4 ${isSystem ? "text-cyan-400" : "text-neutral-500"}`} />
+              <span>System</span>
             </Link>
           </nav>
         </div>
@@ -209,12 +204,10 @@ export default function Sidebar({
               <HardDrive className="w-3.5 h-3.5 text-cyan-400" />
               Telegram Storage
             </span>
-            <span className="text-neutral-200 font-semibold font-mono">
+            <span className="text-neutral-100 font-semibold tabular-nums">
               {formatBytes(totalBytes)}
             </span>
           </div>
-
-          <p className="text-[10px] text-neutral-500">Stored across your Telegram vault</p>
 
           <div className="flex items-center justify-between text-[11px] text-neutral-400 pt-0.5">
             <span>{totalFiles} files</span>
@@ -255,7 +248,7 @@ export default function Sidebar({
           className="group cursor-pointer p-2.5 rounded-xl bg-neutral-900/20 hover:bg-neutral-800/40 border border-white/5 transition-all flex items-center justify-between text-xs"
         >
           <div className="flex flex-col min-w-0 pr-2">
-            <span className="text-[10px] text-neutral-500 uppercase tracking-wider font-semibold">macOS Finder Mount</span>
+            <span className="text-[10px] text-neutral-500 uppercase tracking-wider font-semibold">Finder mount</span>
             <code className="text-[11px] text-neutral-300 font-mono group-hover:text-cyan-400 transition-colors truncate" title={finderMountUrl}>
               {finderMountUrl || (stats ? "WebDAV is off" : "Connecting…")}
             </code>

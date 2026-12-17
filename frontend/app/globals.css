@@ -1,5 +1,28 @@
 @import "tailwindcss";
 
+/* One palette for the whole dashboard. Components were written against Tailwind's stock cyan, indigo and
+   neutral scales; remapping them here keeps every screen on the mint-on-deep-teal theme. */
+@theme {
+  --color-cyan-200: #d6fbea;
+  --color-cyan-300: #c2f7e0;
+  --color-cyan-400: #a3efd0;
+  --color-cyan-500: #7fdcb8;
+  --color-cyan-600: #5fbf9b;
+  --color-indigo-300: #bfe6ea;
+  --color-indigo-400: #9fd8de;
+  --color-indigo-500: #7cc4cc;
+  --color-neutral-100: #edf5f3;
+  --color-neutral-200: #d5e4e0;
+  --color-neutral-300: #b4c9c4;
+  --color-neutral-400: #8eaaa5;
+  --color-neutral-500: #6d8982;
+  --color-neutral-600: #536b66;
+  --color-neutral-700: #34474a;
+  --color-neutral-800: #1b2a2e;
+  --color-neutral-900: #121d21;
+  --color-neutral-950: #0b1417;
+}
+
 :root {
   --background: #0a1114;
   --foreground: #edf5f3;
@@ -32,7 +55,6 @@ button:disabled { cursor: not-allowed; }
 .workspace-main { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; padding-bottom: max(32px, env(safe-area-inset-bottom)); }
 .vault-sidebar { height: 100dvh; padding-top: max(20px, env(safe-area-inset-top)); padding-bottom: max(20px, env(safe-area-inset-bottom)); background: #0e181b; overflow-y: auto; gap: 36px; }
 .vault-sidebar nav a { min-height: 48px; border-radius: 14px; margin-bottom: 5px; }
-.vault-sidebar nav a:first-child { color: var(--mint); }
 .sidebar-caption { font-size: 10px; letter-spacing: .18em; color: #607b76; padding: 0 12px; margin: 0 0 14px; }
 .mobile-dock { display: none; }
 .workspace-header { padding: max(20px, env(safe-area-inset-top)) 32px 18px; display: flex; align-items: center; flex-wrap: wrap; gap: 16px; border-bottom: 1px solid #ffffff0a; flex-shrink: 0; background: #0a1114; }
@@ -64,14 +86,14 @@ button:disabled { cursor: not-allowed; }
 .ring-three { inset: 80px; border-color: #a3efd00c; box-shadow: 0 0 60px #a3efd006; }
 @keyframes orbit { to { transform: rotate(400deg) scaleY(.75); } }
 .section-heading { display: flex; align-items: center; justify-content: space-between; margin: 28px 34px 18px; gap: 16px; }
-.section-heading h2 { font-size: 16px; font-weight: 500; letter-spacing: -.025em; }
-.section-heading > span { font-size: 10px; color: #78938b; letter-spacing: .08em; }
+.section-heading h2 { font-size: 17px; font-weight: 600; letter-spacing: -.025em; color: #edf5f3; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.section-heading > span { flex-shrink: 0; font-size: 11px; color: #78938b; font-variant-numeric: tabular-nums; }
 .file-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 16px; padding: 0 32px 32px; }
-.file-card { position: relative; border: 1px solid #ffffff0d; background: linear-gradient(145deg, #152126, #101b1f); border-radius: 20px; transition: border-color .2s, box-shadow .2s; min-width: 0; }
+.file-card { position: relative; border: 1px solid #ffffff0d; background: linear-gradient(145deg, #152126, #101b1f); border-radius: 20px; transition: border-color .2s, box-shadow .2s, transform .15s; min-width: 0; }
 .file-card:hover { border-color: #a3efd040; box-shadow: 0 12px 32px #0002; }
 .file-card:has(details[open]) { z-index: 10; }
 .file-card-top { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 0 18px; }
-.file-type-label { font-size: 9px; font-weight: 500; letter-spacing: .12em; color: #7b9890; }
+.file-type-label { font-size: 9px; font-weight: 600; letter-spacing: .12em; color: #6d8982; }
 .file-card-open { display: block; width: 100%; text-align: left; border-radius: 16px; padding: 0 18px 18px; }
 .file-art { position: relative; height: 94px; display: grid; place-items: center; }
 .file-art > svg { position: relative; z-index: 1; filter: drop-shadow(0 8px 12px #0004); transition: transform .25s; }
@@ -79,7 +101,11 @@ button:disabled { cursor: not-allowed; }
 .file-art-halo { position: absolute; width: 70px; height: 70px; border-radius: 50%; background: radial-gradient(circle, #a3efd00c, transparent 70%); }
 .folder-card { background: linear-gradient(140deg, #1b302c, #12221f); border-color: #a3efd01a; }
 .file-card-info h3 { font-size: 13px; font-weight: 500; color: #e1eee9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-card-info p { font-size: 10px; color: #809e93; margin-top: 7px; display: flex; align-items: center; justify-content: space-between; }
+.file-card-info p { font-size: 11px; color: #809e93; margin-top: 6px; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
+.file-card-info p > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-arrow { flex-shrink: 0; opacity: 0; transform: translate(-3px, 3px); color: var(--mint); transition: opacity .2s, transform .2s; }
+.file-card-open:hover .card-arrow, .file-card-open:focus-visible .card-arrow { opacity: 1; transform: none; }
+.file-card:active { transform: scale(.985); }
 .file-actions { position: relative; flex-shrink: 0; }
 .file-actions summary { display: grid; place-items: center; height: 44px; width: 44px; border-radius: 12px; color: #90ada2; list-style: none; }
 .file-actions summary::-webkit-details-marker { display: none; }
@@ -99,10 +125,12 @@ button:disabled { cursor: not-allowed; }
 .list-name { min-width: 0; }
 .list-name strong { display: block; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list-name small { display: block; font-size: 10px; color: #7b998d; margin-top: 4px; }
-.list-date { font-size: 11px; color: #7b998d; }
+.list-date { font-size: 11px; color: #7b998d; font-variant-numeric: tabular-nums; }
+.list-inline-date { display: none; }
+@media (max-width: 767px) { .list-inline-date { display: inline; } }
 .empty-collection { margin: 0 32px 32px; min-height: 280px; border: 1px dashed #a3efd024; border-radius: 24px; display: flex; align-items: center; justify-content: center; flex-direction: column; padding: 32px; text-align: center; background: #a3efd002; }
 .empty-icon { width: 68px; height: 68px; border-radius: 22px; display: grid; place-items: center; background: #a3efd008; border: 1px solid #a3efd01a; color: #a3efd0; margin-bottom: 20px; transform: rotate(-6deg); }
-.empty-collection h3 { font-size: 18px; letter-spacing: -.03em; }
+.empty-collection h3 { font-size: 17px; font-weight: 600; letter-spacing: -.02em; color: #edf5f3; }
 .empty-collection p { max-width: 330px; font-size: 12px; line-height: 1.8; color: #83a095; margin-top: 10px; }
 .vault-sidebar > div:last-child > button { width: 100%; text-align: left; min-height: 52px; }
 .modal-panel button, .modal-panel input { min-height: 44px; }
@@ -121,18 +149,23 @@ button:disabled { cursor: not-allowed; }
   .header-search { width: 100%; order: 2; min-height: 50px; }
   .header-search input { font-size: 16px; }
   .header-actions { width: 100%; order: 3; gap: 8px; }
-  .primary-button { flex: 1; }
+  .header-actions .primary-button { flex: 1; }
   .secondary-button, .primary-button { min-height: 48px; font-size: 12px; padding: 0 12px; }
   .view-switch button { width: 36px; height: 38px; }
   .section-heading { margin: 22px 22px 16px; }
   .file-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 0 18px 24px; }
   .file-card-open { padding: 0 14px 16px; }
   .file-card-top { padding-left: 14px; padding-right: 4px; }
-  .file-art { height: 82px; }
+  .file-art { height: 64px; }
+  .file-art > svg { width: 40px; height: 40px; }
+  .file-card { border-radius: 18px; }
+  .file-card-top { padding-top: 4px; }
+  .file-card-info h3 { font-size: 13.5px; }
   .file-action-menu { right: 0; min-width: 165px; }
   .file-list { margin: 0 18px 24px; }
   .file-list-row, .file-list-heading { grid-template-columns: minmax(0, 1fr) 44px; gap: 8px; padding-left: 14px; padding-right: 10px; }
-  .file-list-heading > span:nth-child(2), .list-date { display: none; }
+  .file-list-heading, .list-date { display: none; }
+  .file-list-row:first-of-type { border-top: 0; }
   .file-list-open { gap: 10px; }
   .empty-collection { margin: 0 18px 24px; padding: 26px; min-height: 260px; }
   .mobile-dock { position: fixed; display: grid; grid-template-columns: repeat(4, 1fr); bottom: 0; left: 0; right: 0; z-index: 35; padding: 4px max(18px, env(safe-area-inset-right)) var(--dock-pad-bottom) max(18px, env(safe-area-inset-left)); background: #0d191bf0; backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-top: 1px solid #a3efd018; }
