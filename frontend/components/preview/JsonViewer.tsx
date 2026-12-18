@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
+import { ViewerToolbar, ToolbarSection, ToolGroup, ToolButton, ViewerChip, ViewerMeta } from "./ViewerToolbar";
 import { 
   CheckCircle2, 
   AlertCircle, 
@@ -168,92 +169,33 @@ export default function JsonViewer({ content }: JsonViewerProps) {
   };
 
   return (
-    <div className="flex flex-col h-full w-full rounded-xl bg-[#090a0f] border border-white/5 overflow-hidden select-text text-xs">
-      {/* Sub-toolbar */}
-      <div className="flex items-center justify-between px-3.5 py-2 border-b border-white/5 bg-neutral-900/60 select-none shrink-0 gap-2 flex-wrap">
-        <div className="flex items-center gap-2">
-          {parseResult.ok ? (
-            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-semibold text-emerald-400">
-              <CheckCircle2 className="w-3 h-3" />
-              <span>Valid JSON</span>
-            </div>
-          ) : (
-            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-500/30 text-[10px] font-semibold text-rose-400">
-              <AlertCircle className="w-3 h-3" />
-              <span>Syntax Error</span>
-            </div>
-          )}
+    <div className="viewer-frame select-text text-xs">
+      <ViewerToolbar label="JSON controls">
+        <ToolbarSection>
+          {parseResult.ok
+            ? <ViewerChip tone="ok" icon={CheckCircle2}>Valid JSON</ViewerChip>
+            : <ViewerChip tone="error" icon={AlertCircle}>Syntax error</ViewerChip>}
+          <ViewerMeta>{content.length.toLocaleString()} bytes</ViewerMeta>
+        </ToolbarSection>
 
-          <span className="text-neutral-600 hidden sm:inline">•</span>
-          <span className="font-mono text-[11px] text-neutral-400 hidden sm:inline">
-            {content.length.toLocaleString()} bytes
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1.5">
+        <ToolbarSection>
           {parseResult.ok && viewMode === "tree" && (
-            <>
-              <button
-                type="button"
-                onClick={handleExpandAll}
-                className="p-1 px-2 text-[11px] rounded bg-white/5 hover:bg-white/10 text-neutral-400 hover:text-white transition-colors flex items-center gap-1"
-                title="Expand All Nodes"
-              >
-                <ChevronsUpDown className="w-3 h-3" />
-                <span className="hidden md:inline">Expand</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleCollapseAll}
-                className="p-1 px-2 text-[11px] rounded bg-white/5 hover:bg-white/10 text-neutral-400 hover:text-white transition-colors flex items-center gap-1"
-                title="Collapse All Nodes"
-              >
-                <ChevronsDownUp className="w-3 h-3" />
-                <span className="hidden md:inline">Collapse</span>
-              </button>
-            </>
+            <ToolGroup label="Tree depth">
+              <ToolButton icon={ChevronsUpDown} label="Expand all nodes" text="Expand" onClick={handleExpandAll} />
+              <ToolButton icon={ChevronsDownUp} label="Collapse all nodes" text="Collapse" onClick={handleCollapseAll} />
+            </ToolGroup>
           )}
-
           {parseResult.ok && (
-            <div className="flex items-center p-0.5 rounded-lg bg-neutral-950 border border-white/5">
-              <button
-                type="button"
-                onClick={() => setViewMode("tree")}
-                className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-colors ${
-                  viewMode === "tree"
-                    ? "bg-cyan-500/20 text-cyan-300 font-semibold shadow-sm"
-                    : "text-neutral-400 hover:text-neutral-200"
-                }`}
-              >
-                <ListTree className="w-3 h-3" />
-                <span>Tree</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("raw")}
-                className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-colors ${
-                  viewMode === "raw"
-                    ? "bg-cyan-500/20 text-cyan-300 font-semibold shadow-sm"
-                    : "text-neutral-400 hover:text-neutral-200"
-                }`}
-              >
-                <Code2 className="w-3 h-3" />
-                <span>Raw</span>
-              </button>
-            </div>
+            <ToolGroup label="View mode">
+              <ToolButton icon={ListTree} label="Tree view" text="Tree" active={viewMode === "tree"} onClick={() => setViewMode("tree")} />
+              <ToolButton icon={Code2} label="Raw view" text="Raw" active={viewMode === "raw"} onClick={() => setViewMode("raw")} />
+            </ToolGroup>
           )}
-
-          <button
-            type="button"
-            onClick={handleCopy}
-            className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-white/5 hover:bg-white/10 text-neutral-300 hover:text-white transition-colors border border-white/5"
-            title="Copy JSON to clipboard"
-          >
-            {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-            <span className="hidden sm:inline">{copied ? "Copied" : "Copy"}</span>
-          </button>
-        </div>
-      </div>
+          <ToolGroup>
+            <ToolButton icon={copied ? Check : Copy} label="Copy JSON to clipboard" text={copied ? "Copied" : "Copy"} onClick={handleCopy} />
+          </ToolGroup>
+        </ToolbarSection>
+      </ViewerToolbar>
 
       {/* Parse Error Banner */}
       {!parseResult.ok && (
