@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { useDialog } from "@/hooks/useDialog";
-import { X, Download, FileText, AlertTriangle, Loader2, ExternalLink } from "lucide-react";
+import { X, Download, FileText, AlertTriangle, ExternalLink } from "lucide-react";
 import { FileNode } from "@/lib/types";
 import { getDownloadUrl, getStreamUrl, getPreviewUrl, apiFetch } from "@/lib/api";
 import { formatBytes } from "@/lib/utils";
@@ -13,6 +13,8 @@ import MarkdownViewer from "./MarkdownViewer";
 import ImageViewer from "./ImageViewer";
 import PdfViewer from "./PdfViewer";
 import AudioViewer from "./AudioViewer";
+import VideoViewer from "./VideoViewer";
+import { ToolButton, ToolDivider } from "./ViewerToolbar";
 
 interface MediaViewerModalProps {
   item: FileNode | null;
@@ -85,113 +87,62 @@ function FilePreview({ item, onClose }: MediaViewerModalProps) {
   }, [item, isText, limitError]);
 
   if (!item) return null;
+  const typeLabel = (ext || mime.split("/").pop() || "file").toUpperCase();
+  const downloadUrl = getDownloadUrl(item.id, item.revision);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-xl animate-in fade-in duration-200">
-      <div 
-        className="fixed inset-0"
-        onClick={onClose}
-      />
-
-      <div ref={panel} role="dialog" aria-modal="true" aria-label={`Preview ${item.name}`} className={`media-panel ${isPdf ? "pdf-media-panel" : ""} relative w-full ${isAudio ? "max-w-lg max-h-[92dvh]" : "max-w-5xl h-[92dvh] max-h-[92dvh]"} flex flex-col rounded-2xl glass-panel shadow-2xl border border-white/10 overflow-hidden z-10 animate-in zoom-in-95 duration-200`}>
-        {/* Header */}
-        <div className="px-3.5 sm:px-5 py-2.5 sm:py-3 bg-neutral-900/85 border-b border-white/5 flex items-center justify-between shrink-0 gap-2">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0 pr-2">
-            <FileIcon item={item} className="w-5 h-5 shrink-0" />
-            <div className="flex flex-col min-w-0">
-              <h3 className="text-xs sm:text-sm font-semibold text-neutral-100 truncate max-w-[150px] sm:max-w-md md:max-w-lg" title={item.name}>
-                {item.name}
-              </h3>
-              <span className="text-[10px] sm:text-[11px] font-mono text-neutral-400">
-                {formatBytes(item.size)}
-              </span>
+    <div className="viewer-overlay">
+      <div ref={panel} role="dialog" aria-modal="true" aria-label={`Preview ${item.name}`} className="media-panel viewer-shell">
+        <header className="viewer-header">
+          <div className="viewer-title">
+            <span className="viewer-file-icon"><FileIcon item={item} className="w-[18px] h-[18px]" /></span>
+            <div className="min-w-0">
+              <h2 title={item.name}>{item.name}</h2>
+              <p>{formatBytes(item.size)}<span aria-hidden> · </span>{typeLabel}</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="viewer-actions">
             {isPdf && (
-              <a
-                href={getPreviewUrl(item.id, item.revision)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-1 sm:gap-1.5 px-2.5 py-1.5 text-xs rounded-xl bg-cyan-500/10 text-cyan-400 hover:bg-cyan-500/20 transition-colors border border-cyan-500/20 font-medium"
-                title="Open in native browser tab"
-                aria-label="Open PDF in new tab"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Open in New Tab</span>
+              <a href={getPreviewUrl(item.id, item.revision)} target="_blank" rel="noopener noreferrer" className="viewer-tool viewer-tool-outline" title="Open in new tab" aria-label="Open PDF in new tab">
+                <ExternalLink aria-hidden />
+                <span className="viewer-tool-text">Open</span>
               </a>
             )}
-
-            <a
-              href={getDownloadUrl(item.id, item.revision)}
-              download
-              className="flex items-center gap-1 sm:gap-1.5 px-2.5 py-1.5 text-xs rounded-xl bg-white/5 text-neutral-300 hover:text-white hover:bg-white/10 transition-colors border border-white/5 font-medium"
-              title="Download file"
-              aria-label="Download file"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Download</span>
+            <a href={downloadUrl} download className="viewer-tool viewer-tool-outline" title="Download file" aria-label="Download file">
+              <Download aria-hidden />
+              <span className="viewer-tool-text">Download</span>
             </a>
-
-            <button
-              onClick={onClose}
-              className="p-1.5 rounded-xl text-neutral-400 hover:text-white hover:bg-white/10 transition-colors"
-              title="Close viewer"
-              aria-label="Close viewer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <ToolDivider />
+            <ToolButton icon={X} label="Close viewer" title="Close (Esc)" onClick={onClose} />
           </div>
-        </div>
+        </header>
 
-        {/* Content Viewer Body */}
-        <div className={`flex-1 overflow-hidden ${isPdf ? "p-0 sm:p-3" : "p-2 sm:p-3"} flex flex-col bg-black/40 min-h-0`}>
+        <div className="viewer-body">
           {previewError || limitError ? (
-            <div className="flex-1 flex flex-col items-center justify-center p-12 text-center max-w-md mx-auto animate-in fade-in zoom-in-95 duration-200">
-              <div className="w-14 h-14 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 mb-4 shadow-[0_0_30px_rgba(245,158,11,0.2)]">
-                <AlertTriangle className="w-7 h-7" />
-              </div>
-              <h4 className="text-sm font-semibold text-neutral-100 mb-1">Preview Unavailable</h4>
-              <p className="text-xs text-neutral-400 mt-1 leading-relaxed">
-                {previewError || limitError}
-              </p>
-              <div className="mt-6 flex items-center gap-3">
-                <button
-                  onClick={onClose}
-                  className="px-4 py-2 rounded-xl text-xs font-medium text-neutral-300 hover:text-white bg-neutral-900 border border-white/10 hover:bg-neutral-800 transition-all"
-                >
-                  Dismiss
-                </button>
-                <a
-                  href={getDownloadUrl(item.id, item.revision)}
-                  download
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium text-black bg-cyan-400 hover:bg-cyan-300 transition-all shadow-md font-semibold"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Download File</span>
-                </a>
+            <div className="viewer-message" role="alert">
+              <div className="viewer-message-icon"><AlertTriangle aria-hidden /></div>
+              <h3>Preview unavailable</h3>
+              <p>{previewError || limitError}</p>
+              <div className="viewer-message-actions">
+                <button type="button" className="viewer-tool viewer-tool-outline" onClick={onClose}>Dismiss</button>
+                <a href={downloadUrl} download className="viewer-tool viewer-tool-primary"><Download aria-hidden /><span>Download file</span></a>
               </div>
             </div>
           ) : isVideo ? (
-            <div className="flex-1 flex items-center justify-center p-4">
-              <video
-                key={item.id}
-                controls
-                autoPlay
-                onError={() => setPreviewError("Playback failed: the file may have changed, the server may be unavailable, or the codec may be unsupported.")}
-                className="max-w-full max-h-[75vh] rounded-xl shadow-2xl outline-none"
-              >
-                <source src={getStreamUrl(item.id, item.revision)} type={mime || "video/mp4"} />
-                Your browser does not support HTML5 video streaming.
-              </video>
-            </div>
+            <VideoViewer
+              key={item.id}
+              src={getStreamUrl(item.id, item.revision)}
+              mime={mime || "video/mp4"}
+              title={item.name}
+              onError={setPreviewError}
+            />
           ) : isAudio ? (
             <AudioViewer
               key={item.id}
               item={item}
               streamUrl={getStreamUrl(item.id, item.revision)}
-              onError={(msg) => setPreviewError(msg)}
+              onError={setPreviewError}
             />
           ) : isImage ? (
             <ImageViewer
@@ -204,15 +155,12 @@ function FilePreview({ item, onClose }: MediaViewerModalProps) {
             <PdfViewer
               key={item.id}
               src={getPreviewUrl(item.id, item.revision)}
-              downloadUrl={getDownloadUrl(item.id, item.revision)}
+              downloadUrl={downloadUrl}
               filename={item.name}
             />
           ) : isText ? (
             loadingText ? (
-              <div className="flex-1 flex flex-col items-center justify-center text-neutral-400 gap-3">
-                <Loader2 className="w-6 h-6 animate-spin text-cyan-400" />
-                <span className="text-xs font-mono">Decrypting file chunks...</span>
-              </div>
+              <TextSkeleton />
             ) : textContent !== null ? (
               isMarkdown ? (
                 <MarkdownViewer content={textContent} />
@@ -223,24 +171,34 @@ function FilePreview({ item, onClose }: MediaViewerModalProps) {
               )
             ) : null
           ) : (
-            <div className="flex-1 flex flex-col items-center justify-center p-12 text-center max-w-md mx-auto">
-              <FileText className="w-14 h-14 text-neutral-600 mb-4" />
-              <h4 className="text-sm font-semibold text-neutral-200">Preview Not Available</h4>
-              <p className="text-xs text-neutral-400 mt-1.5 leading-relaxed">
-                This file format cannot be rendered directly in-browser. You can download the decrypted file directly.
-              </p>
-              <a
-                href={getDownloadUrl(item.id, item.revision)}
-                download
-                className="mt-6 flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold text-black bg-gradient-to-r from-cyan-400 to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 shadow-lg transition-all"
-              >
-                <Download className="w-4 h-4" />
-                <span>Download Decrypted File</span>
-              </a>
+            <div className="viewer-message">
+              <div className="viewer-message-icon" data-tone="muted"><FileText aria-hidden /></div>
+              <h3>No preview for this format</h3>
+              <p>This file can&apos;t be shown in the browser. Download it to open it locally.</p>
+              <div className="viewer-message-actions">
+                <a href={downloadUrl} download className="viewer-tool viewer-tool-primary"><Download aria-hidden /><span>Download file</span></a>
+              </div>
             </div>
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Placeholder lines shown while a text file is fetched and decrypted. */
+function TextSkeleton() {
+  const widths = [62, 84, 45, 91, 70, 38, 77, 55, 88, 66, 49, 80];
+  return (
+    <div className="viewer-frame" role="status" aria-label="Loading file contents">
+      <div className="viewer-toolbar" aria-hidden>
+        <div className="viewer-toolbar-section"><span className="skeleton h-6 w-24 rounded-full" /><span className="skeleton h-3 w-20 rounded" /></div>
+        <div className="viewer-toolbar-section"><span className="skeleton h-9 w-40 rounded-xl" /></div>
+      </div>
+      <div className="flex-1 p-5 space-y-3 overflow-hidden" aria-hidden>
+        {widths.map((width, index) => <span key={index} className="skeleton block h-3 rounded" style={{ width: `${width}%`, maxWidth: 760 }} />)}
+      </div>
+      <span className="sr-only">Decrypting file chunks…</span>
     </div>
   );
 }
