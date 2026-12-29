@@ -78,7 +78,7 @@ export default function PdfPage({ doc, number, width, aspect, rotation, scrollRe
         canvas.setAttribute("aria-label", `${filename}, page ${number}`);
         const context = canvas.getContext("2d");
         if (!context) throw new Error("Canvas rendering is not available in this browser.");
-        task = page.render({ canvasContext: context, viewport, transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0] });
+        task = page.render({ canvas, canvasContext: context, viewport, transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0] });
         await task.promise;
         if (cancelled) { canvas.width = canvas.height = 0; return; }
         host!.replaceChildren(canvas);

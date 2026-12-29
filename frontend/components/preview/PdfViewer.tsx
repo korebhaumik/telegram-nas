@@ -39,14 +39,14 @@ function PdfDocumentViewer({ src, downloadUrl, filename }: PdfViewerProps) {
     let task: PDFDocumentLoadingTask | null = null;
     async function load() {
       try {
-        const pdfjs = await import("pdfjs-dist");
+        const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs"); // The default build drops older Safari.
         if (cancelled) return;
-        pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.js";
+        pdfjs.GlobalWorkerOptions.workerSrc = "/pdfjs/pdf.worker.min.mjs";
         const response = await apiFetch(src, { signal: controller.signal });
         if (!response.ok) throw new Error(`Unable to load PDF (HTTP ${response.status}).`);
         const data = await response.arrayBuffer();
         if (cancelled) return;
-        task = pdfjs.getDocument({ data, isEvalSupported: false });
+        task = pdfjs.getDocument({ data, wasmUrl: "/pdfjs/" });
         const document = await task.promise;
         const first = await document.getPage(1);
         if (cancelled) return;
