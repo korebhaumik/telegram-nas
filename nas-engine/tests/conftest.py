@@ -87,7 +87,7 @@ async def test_client(vault, monkeypatch):
                 raise
     app.dependency_overrides[get_db] = database
     try:
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
             yield client
     finally:
         app.dependency_overrides.clear()

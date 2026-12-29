@@ -4,6 +4,7 @@ import json
 from uuid import uuid4
 import pytest
 from sqlalchemy import select, func
+from config import settings
 from core.uploads import AsyncReader
 from core.vfs import VFSError
 from database.models import FileNode, FileChunk, UploadJob, RemoteCleanup
@@ -206,7 +207,7 @@ async def test_webdav_recursive_copy_survives_purge(test_client, vault):
     await test_client.post("/api/files/mkdir", json={"path": "/source/sub"})
     response = await test_client.request("PUT", "/webdav/source/sub/file.txt", content=b"DAV data", auth=auth)
     assert response.status_code in (200, 201, 204)
-    response = await test_client.request("COPY", "/webdav/source", headers={"Destination": "http://test/webdav/copy", "Depth": "infinity"}, auth=auth)
+    response = await test_client.request("COPY", "/webdav/source", headers={"Destination": "http://localhost/webdav/copy", "Depth": "infinity"}, auth=auth)
     assert response.status_code in (201, 204), response.text
     async with vault.sessions() as session:
         source = await vault.vfs.get_node_by_path(session, "/source")
@@ -253,3 +254,32 @@ async def test_restore_replaces_seed_ids_and_preserves_keys(vault, monkeypatch):
         assert restored.id == node.id
         assert await read(vault, restored) == b"recoverable"
         assert (await session.get(SystemMetadata, "encryption_salt")).value == vault.crypto.salt_hex
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("headers,status", [
+    ({"Host": "evil.example:8080"}, 403),
+    ({"Host": "localhost.evil.example"}, 403),
+    ({"Host": "127.0.0.1.evil.example"}, 403),
+    ({"Host": "localhost:8080", "X-Forwarded-Host": "evil.example:3000"}, 403),
+    ({"Host": "[bad"}, 403),
+    ({"Host": "localhost:8080"}, 200),
+    ({"Host": "127.0.0.1:8080", "X-Forwarded-Host": "localhost:3000"}, 200),
+    ({"Host": "[::1]:8080"}, 200),
+    ({"Host": "192.168.1.50:8080"}, 200),
+    ({"Host": "my-frontend.vercel.app"}, 200),
+])
+async def test_rebound_hosts_are_rejected_without_login(test_client, monkeypatch, headers, status):
+    monkeypatch.setattr(settings, "WEB_AUTH_ENABLED", False)
+    assert (await test_client.get("/api/files", headers=headers)).status_code == status
+
+
+@pytest.mark.asyncio
+async def test_rebound_page_cannot_write_as_same_origin(test_client, monkeypatch):
+    monkeypatch.setattr(settings, "WEB_AUTH_ENABLED", False)
+    headers = {"Host": "evil.example", "Origin": "http://evil.example"}
+    assert (await test_client.post("/api/files/mkdir", json={"path": "/attack"}, headers=headers)).status_code == 403
+    # Any name works once a login is required.
+    monkeypatch.setattr(settings, "WEB_AUTH_ENABLED", True)
+    auth = (settings.WEB_USERNAME, settings.WEB_PASSWORD)
+    assert (await test_client.get("/api/files", headers={"Host": "nas.example"}, auth=auth)).status_code == 200
