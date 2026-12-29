@@ -10,7 +10,7 @@ const getPage = mock(async () => ({
 }));
 const destroy = mock(async () => {});
 const getDocument = mock(() => ({ promise: Promise.resolve({ numPages: 4, getPage }), destroy }));
-mock.module("pdfjs-dist", () => ({ getDocument, GlobalWorkerOptions: { workerSrc: "" } }));
+mock.module("pdfjs-dist/legacy/build/pdf.mjs", () => ({ getDocument, GlobalWorkerOptions: { workerSrc: "" } }));
 const { default: PdfViewer } = await import("../components/preview/PdfViewer");
 
 class VisibilityObserver {
@@ -177,4 +177,12 @@ test("load failure offers retry and native/download fallbacks", async () => {
   globalThis.fetch = mock(async () => new Response(new Uint8Array([1]))) as unknown as typeof fetch;
   await act(async () => Array.from(container.querySelectorAll("button")).find(node => node.textContent === "Retry")!.click());
   expect(container.querySelectorAll("[data-pdf-page]")).toHaveLength(4);
+});
+
+test("vendored PDF.js assets match the installed package", async () => {
+  const assets = { "pdf.worker.min.mjs": "legacy/build", "jbig2.wasm": "wasm", "openjpeg.wasm": "wasm", "qcms_bg.wasm": "wasm" };
+  for (const [name, folder] of Object.entries(assets)) {
+    const digest = async (path: string) => Bun.hash(await Bun.file(`${import.meta.dir}/../${path}/${name}`).arrayBuffer());
+    expect(await digest("public/pdfjs")).toBe(await digest(`node_modules/pdfjs-dist/${folder}`));
+  }
 });
