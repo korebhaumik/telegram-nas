@@ -78,3 +78,7 @@ cd frontend && bun run test && bun run typecheck && bun run lint
 - [docs/SAFETY_FIXES.md](docs/SAFETY_FIXES.md): the safety checklist and remaining acceptance checks.
 
 > **Upgrading an existing vault?** Back it up and read [Upgrading an existing vault](ARCHITECTURE.md#upgrading-an-existing-vault) first. Never change the master password, salt or encryption mode of a vault that already holds files.
+
+## License
+
+[MIT](LICENSE)
