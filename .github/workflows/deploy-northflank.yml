@@ -23,7 +23,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: read
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success') }}
+    # workflow_run has access to secrets, so never deploy a build that a fork PR triggered.
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event != 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository) }}
 
     steps:
       - name: Download Build Tag Artifact
