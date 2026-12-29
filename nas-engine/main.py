@@ -16,6 +16,7 @@ from fastapi import FastAPI, Depends, Request, HTTPException
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 from api.auth import require_auth, basic, reset_sessions, router as auth_router
+from api.throttle import web_logins, webdav_logins
 from core.vfs import VFSError
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
@@ -298,11 +299,29 @@ app = FastAPI(
 async def authenticate_before_body(request: Request, call_next):
     # FastAPI parses multipart bodies before endpoint dependencies. Reject
     # unauthorized uploads and untrusted write origins before spooling bytes.
-    if request.url.path.startswith("/api/") and request.method != "OPTIONS":
+    path, authorization = request.url.path, request.headers.get("authorization", "")
+    client = request.client.host if request.client else None
+    if path.startswith("/api/") and request.method != "OPTIONS":
+        # Only passwords can be guessed: session tokens keep working while a client is blocked.
+        password_attempt = settings.WEB_AUTH_ENABLED and authorization.lower().startswith("basic")
         try:
+            if password_attempt:
+                web_logins.check(client)
             await require_auth(request, await basic(request))
         except HTTPException as exc:
+            if password_attempt and exc.status_code == 401:
+                web_logins.record_failure(client)
             return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
+    elif authorization and settings.WEBDAV_ENABLED and f"{path}/".startswith(f"{settings.WEBDAV_MOUNT_PATH.rstrip('/')}/"):
+        # WsgiDAV checks Basic and Digest itself. Its 401 to a request without credentials is just the login prompt.
+        try:
+            webdav_logins.check(client)
+        except HTTPException as exc:
+            return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
+        response = await call_next(request)
+        if response.status_code == 401:
+            webdav_logins.record_failure(client)
+        return response
     return await call_next(request)
 
 
