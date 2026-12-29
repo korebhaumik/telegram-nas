@@ -144,6 +144,7 @@ Authentication is off by default for loopback use, and required for any non-loop
 - With auth off, requests must address the engine as `localhost`, an IP address or the host of a configured origin. This stops a web page from reaching the vault by pointing its own domain at your machine (DNS rebinding).
 - Accepted credentials are Basic `WEB_USERNAME`/`WEB_PASSWORD`, or a bearer token from `POST /api/auth/session`. Tokens are HMAC-signed, last 8 hours, and are keyed to the credentials plus a per-process nonce, so restarting the engine or changing the password revokes them all.
 - A separate `media` token is accepted only as `?access_token=` on GET/HEAD to download and stream URLs, so `<video>` and `<img>` tags can authenticate without exposing the session token. Logs redact it, along with bot tokens.
+- After 10 failed passwords in 5 minutes, a client address gets `429` for further password attempts until the oldest failure expires. The dashboard and WebDAV count separately, and existing session tokens keep working. The optional standalone WebDAV port listens on loopback only and isn't limited.
 - `GET /api/system/health` is always public and minimal. It returns 503 while Telegram is unreachable.
 - WebDAV has its own `WEBDAV_USERNAME` / `WEBDAV_PASSWORD`.
 
@@ -195,6 +196,8 @@ Volumes created by older images were written as root. Fix ownership once with `d
 ### Remote access
 
 Set `WEB_AUTH_ENABLED=true` with unique credentials, terminate HTTPS at a trusted reverse proxy, and list exact dashboard origins in `CORS_ORIGINS`. The dashboard refuses to sign in to a remote engine over plain HTTP, including LAN `.local` names. The proxy must forward WebDAV methods and the `Destination` header. Never expose an unauthenticated engine through the frontend's dev proxy.
+
+The login limit counts per client address. Behind a proxy, every visitor shares the proxy's address unless you set the environment variable `FORWARDED_ALLOW_IPS` to the proxy's IP or network (for example `10.0.0.0/8`), so a stranger's failed logins could block your own sign-in. Avoid `*`, which lets clients fake their address. Uvicorn reads it from the process environment (including Docker's `--env-file`), not from `nas-engine/.env`.
 
 ### Large bot attachments
 
