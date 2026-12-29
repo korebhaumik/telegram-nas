@@ -2,9 +2,12 @@
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
+import re
 import secrets
 import time
+from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPBasicCredentials
 from config import settings
@@ -50,13 +53,40 @@ def valid_token(token, scope="session"):
         return False
 
 
+def configured_origin(origin):
+    return origin in settings.CORS_ORIGINS or bool(settings.CORS_ORIGIN_REGEX and re.fullmatch(settings.CORS_ORIGIN_REGEX, origin))
+
+
+def trusted_host(host):
+    """Whether a Host value cannot come from a DNS-rebinding page.
+
+    Rebinding needs a domain the attacker controls, so IP addresses and localhost are safe.
+    Any other name must be the host of a configured dashboard origin.
+    """
+    try:
+        name = urlsplit(f"//{host}").hostname or ""
+    except ValueError:
+        return False
+    if name == "localhost" or name.endswith(".localhost"):
+        return True
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        return any(configured_origin(f"{scheme}://{host}") for scheme in ("http", "https"))
+
+
 async def require_auth(request: Request, credentials: HTTPBasicCredentials = Depends(basic)):
+    if not settings.WEB_AUTH_ENABLED:
+        # Without a login, the host name is all that separates this vault from a hostile web page.
+        # The dashboard's dev proxy rewrites Host and reports the browser's in X-Forwarded-Host.
+        hosts = [request.headers.get("host", ""), *request.headers.getlist("x-forwarded-host")]
+        if not all(trusted_host(host) for host in hosts):
+            raise HTTPException(403, "Untrusted host name. Use localhost or an IP address, add this address to CORS_ORIGINS, or set WEB_AUTH_ENABLED=true")
     origin = request.headers.get("origin")
     if origin and request.method not in ("GET", "HEAD", "OPTIONS"):
-        import re
         same_origin = origin.rstrip("/") == str(request.base_url).rstrip("/")
-        allowed = origin in settings.CORS_ORIGINS or (settings.CORS_ORIGIN_REGEX and re.fullmatch(settings.CORS_ORIGIN_REGEX, origin))
-        if not same_origin and not allowed:
+        if not same_origin and not configured_origin(origin):
             raise HTTPException(403, "Untrusted request origin")
     if not settings.WEB_AUTH_ENABLED or (request.url.path == "/api/system/health" and request.method == "GET"):
         return

@@ -141,6 +141,7 @@ Authentication is off by default for loopback use, and required for any non-loop
 
 - An HTTP middleware runs `require_auth` on every `/api/*` request before body parsing.
 - Writes (non-GET) with an `Origin` header must be same-origin or listed in `CORS_ORIGINS` / `CORS_ORIGIN_REGEX`. This applies even with auth off.
+- With auth off, requests must address the engine as `localhost`, an IP address or the host of a configured origin. This stops a web page from reaching the vault by pointing its own domain at your machine (DNS rebinding).
 - Accepted credentials are Basic `WEB_USERNAME`/`WEB_PASSWORD`, or a bearer token from `POST /api/auth/session`. Tokens are HMAC-signed, last 8 hours, and are keyed to the credentials plus a per-process nonce, so restarting the engine or changing the password revokes them all.
 - A separate `media` token is accepted only as `?access_token=` on GET/HEAD to download and stream URLs, so `<video>` and `<img>` tags can authenticate without exposing the session token. Logs redact it, along with bot tokens.
 - `GET /api/system/health` is always public and minimal. It returns 503 while Telegram is unreachable.
