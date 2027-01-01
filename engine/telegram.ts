@@ -1,9 +1,14 @@
 /** The Telegram Bot API, as far as storage needs it, and a stand-in on disk for mock mode. */
+import { mkdirSync, realpathSync } from "node:fs";
+import { open } from "node:fs/promises";
+import { join, resolve, sep } from "node:path";
+import type { Bytes } from "./crypto";
 import { VaultError } from "./errors";
 import { log } from "./log";
-import type { Settings } from "./settings";
+import { expandHome, type Settings } from "./settings";
 
 const ATTEMPTS = 5;
+const PIECE_BYTES = 256 * 1024;
 const IDLE_MS = 120_000;
 
 /** Never carries the address of a request: that contains the bot token. */
@@ -27,8 +32,12 @@ const UNREACHABLE = "Network error: Telegram could not be reached";
 const backoff = (attempt: number) => Bun.sleep(1000 * 2 ** attempt);
 
 export class Telegram {
+  private readonly mockDir: string;
+
   constructor(private readonly settings: Settings) {
-    if (!this.mock && !settings.telegram.configured) log.warn("Telegram is not configured; mock storage is NOT enabled implicitly");
+    this.mockDir = join(settings.cacheDir, "mock_telegram");
+    if (this.mock) mkdirSync(this.mockDir, { recursive: true });
+    else if (!settings.telegram.configured) log.warn("Telegram is not configured; mock storage is NOT enabled implicitly");
   }
 
   private get mock(): boolean {
@@ -37,6 +46,61 @@ export class Telegram {
 
   private address(path: string): string {
     return `${this.settings.telegram.apiUrl}${path}`;
+  }
+
+  // --- Storage -----------------------------------------------------------
+
+  /** Bytes start..end of a blob. Throws a TelegramError if fewer arrive, so the caller can resume. */
+  async *stream(fileId: string, start: number, end: number, signal?: AbortSignal): AsyncGenerator<Bytes> {
+    const length = end - start + 1;
+    const path = this.mock ? join(this.mockDir, `${fileId}.bin`) : (await this.call("getFile", { file_id: fileId })).file_path as string;
+    if (this.mock || path.startsWith("/")) return yield* this.local(this.mock ? path : this.localPath(path), start, length);
+
+    const control = new AbortController();
+    const stop = () => control.abort();
+    signal?.addEventListener("abort", stop);
+    let timer = setTimeout(stop, IDLE_MS);
+    let remaining = length;
+    try {
+      signal?.throwIfAborted();
+      const response = await fetch(this.address(`/file/bot${this.settings.telegram.token}/${path}`), {
+        headers: { Range: `bytes=${start}-${end}`, "Accept-Encoding": "identity" }, signal: control.signal,
+      });
+      if (!response.ok || !response.body) throw new Error();
+      let skip = response.status === 200 ? start : 0; // This server ignored the range.
+      for await (let piece of response.body) {
+        clearTimeout(timer);
+        timer = setTimeout(stop, IDLE_MS);
+        const dropped = Math.min(skip, piece.length);
+        skip -= dropped;
+        piece = piece.subarray(dropped, dropped + remaining);
+        remaining -= piece.length;
+        if (piece.length) yield piece;
+        if (!remaining) return;
+      }
+      throw new Error();
+    } catch {
+      throw new TelegramError("download", null, "Chunk download failed");
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
+      control.abort();
+    }
+  }
+
+  /** A whole blob, for format-1 chunks, which can only be verified as a whole. */
+  async download(fileId: string, size: number, signal?: AbortSignal): Promise<Bytes> {
+    for (let attempt = 0; ; attempt++) {
+      const data = Buffer.allocUnsafe(size);
+      let at = 0;
+      try {
+        for await (const piece of this.stream(fileId, 0, size - 1, signal)) at += Buffer.from(piece.buffer, piece.byteOffset, piece.length).copy(data, at);
+        return data;
+      } catch (error) {
+        if (!(error instanceof TelegramError) || error.endpoint !== "download" || signal?.aborted || attempt === ATTEMPTS - 1) throw error;
+        await backoff(attempt);
+      }
+    }
   }
 
   /** Checks the token, and that the bot may store files in the channel. */
@@ -104,5 +168,36 @@ export class Telegram {
       throw new TelegramError(endpoint, code, description, permission ? "permission" : "other");
     }
     throw new TelegramError(endpoint, 429, "Max retries exceeded due to Telegram rate limiting", "rateLimit");
+  }
+
+  // --- A self-hosted Bot API server in --local mode stores files on disk ---
+
+  private localPath(path: string): string {
+    const root = this.settings.telegram.localFilesDir;
+    if (!root) throw new TelegramError("getFile", null, "Bot API returned a local file path; set TELEGRAM_LOCAL_FILES_DIR");
+    try {
+      const real = realpathSync(path);
+      if (real.startsWith(realpathSync(resolve(expandHome(root))) + sep)) return real;
+    } catch {
+      throw new TelegramError("getFile", null, "Local Bot API file could not be read");
+    }
+    throw new TelegramError("getFile", null, "Bot API file path is outside TELEGRAM_LOCAL_FILES_DIR");
+  }
+
+  private async *local(path: string, start: number, length: number): AsyncGenerator<Bytes> {
+    const file = await open(path, "r").catch(() => {
+      throw new VaultError("A stored chunk is missing from local storage", 502);
+    });
+    try {
+      for (let at = 0; at < length; ) {
+        const buffer = Buffer.allocUnsafe(Math.min(PIECE_BYTES, length - at));
+        const { bytesRead } = await file.read(buffer, 0, buffer.length, start + at);
+        if (!bytesRead) throw new VaultError("File chunk integrity verification failed", 422);
+        at += bytesRead;
+        yield buffer.subarray(0, bytesRead);
+      }
+    } finally {
+      await file.close();
+    }
   }
 }
