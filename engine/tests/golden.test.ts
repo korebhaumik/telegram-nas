@@ -9,7 +9,7 @@ import type { Bytes } from "../crypto";
 import { VaultFile } from "../db";
 import { loadSettings } from "../settings";
 
-const GOLDEN = join(import.meta.dir, "../../parity/golden");
+const GOLDEN = join(import.meta.dir, "../../contract-tests/golden");
 const names = readdirSync(GOLDEN, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
 const folders: string[] = [];
 afterEach(() => folders.splice(0).forEach((folder) => rmSync(folder, { recursive: true })));

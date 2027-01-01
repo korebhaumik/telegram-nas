@@ -15,7 +15,7 @@ Telegram-NAS is a personal NAS. A single engine, written in TypeScript for Bun, 
 | Path | What it holds |
 | --- | --- |
 | `engine/` | The engine; its files are listed under "Engine files" |
-| `parity/` | Black-box tests that any version of the engine must pass, and sample vaults from past versions |
+| `contract-tests/` | Black-box tests that any version of the engine must pass, and sample vaults from past versions |
 | `frontend/` | Next.js 16 / React 19 dashboard (App Router), Tailwind 4, built with Bun |
 | `docs/` | `SAFETY_FIXES.md` (remediation checklist), `range-reads.md` (chunk format research), `bun-port-plan.md` (how the engine moved from Python to Bun) |
 | `.github/workflows/` | Tests on PRs, Docker Hub image build on `main`, Northflank deploy |
@@ -189,9 +189,9 @@ Visual design is described in `DESIGN.md`.
 
 ## Testing and CI
 
-- **Engine:** `cd engine && bun run ci`. Type checks, unit tests, and the parity tests against both the AOT and the regular build, including the two taking turns on one vault. Install the packages in `parity/` first.
+- **Engine:** `cd engine && bun run ci`. Type checks, unit tests, and the contract tests against both the AOT and the regular build, including the two taking turns on one vault. Install the packages in `contract-tests/` first.
 - **Frontend:** `cd frontend && bun run test && bun run typecheck && bun run lint && bun run build:export`. Tests use Bun with jsdom.
-- **Parity:** `cd parity && bun run typecheck && bun run test`. Starts an engine as a separate process on a temporary vault, and can stop it, kill it and audit what is left. The harness refuses settings that could reach a real vault, bot or network. `fake-telegram.ts` stands in for the Bot API and can rate-limit, lose replies, cut or corrupt downloads and refuse deletions. `ENGINE_CMD` selects the engine.
+- **Contract tests:** `cd contract-tests && bun run typecheck && bun run test`. Starts an engine as a separate process on a temporary vault, and can stop it, kill it and audit what is left. The harness refuses settings that could reach a real vault, bot or network. `fake-telegram.ts` stands in for the Bot API and can rate-limit, lose replies, cut or corrupt downloads and refuse deletions. `ENGINE_CMD` selects the engine.
 - **CI:** `test.yml` runs all suites on every PR and push to `main`. The engine's job is called `backend`, because `main` requires a check of that name. `docker-publish-bun.yml` builds `engine/` and pushes it to Docker Hub: `bun-<time>` is the AOT build and `bun-<time>-jit` the regular one. `deploy-northflank.yml` then deploys the build named by the repository variable `NORTHFLANK_ENGINE`: `bun` (the default) or `bun-jit`. Any other value, such as `hold`, deploys nothing.
 
 Automated tests don't certify live Telegram behavior or real Finder interoperability. `docs/SAFETY_FIXES.md` lists the manual acceptance checks still outstanding.

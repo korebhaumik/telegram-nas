@@ -6,14 +6,14 @@ For coding agents. Read `ARCHITECTURE.md` before changing the engine and `DESIGN
 
 - `engine/`: the engine, in TypeScript for Bun 1.5. It compiles to one executable. Its files are listed in `ARCHITECTURE.md`.
 - `frontend/`: Next.js 16 + React 19 dashboard, built with Bun. It has its own `frontend/AGENTS.md`: this Next.js version differs from your training data, so read `node_modules/next/dist/docs/` before using Next APIs.
-- `parity/`: black-box tests that run any engine as a separate process (Bun 1.5). They define the behaviour every version must keep, so they never import engine code. `parity/golden/` holds vaults written by past versions: add to them, but never regenerate one to make a test pass.
+- `contract-tests/`: black-box tests that run any engine as a separate process (Bun 1.5). They define the behaviour every version must keep, so they never import engine code. `contract-tests/golden/` holds vaults written by past versions: add to them, but never regenerate one to make a test pass.
 - `docs/`: safety checklist, port plan and research notes.
 
 ## Commands
 
 ```sh
-# Engine (`ci` also builds it both ways and runs the parity tests on each)
-cd parity && bun install
+# Engine (`ci` also builds it both ways and runs the contract tests on each)
+cd contract-tests && bun install
 cd engine && bun install && bun run ci
 TELEGRAM_MOCK_MODE=true bun run start     # local run, no real Telegram
 
@@ -21,8 +21,8 @@ TELEGRAM_MOCK_MODE=true bun run start     # local run, no real Telegram
 cd frontend && bun install
 bun run test && bun run typecheck && bun run lint && bun run build:export
 
-# Parity alone, on the engine's source (ENGINE_CMD selects another engine)
-cd parity && bun install && bun run typecheck && bun run test
+# Contract tests alone, on the engine's source (ENGINE_CMD selects another engine)
+cd contract-tests && bun install && bun run typecheck && bun run test
 ```
 
 Run the relevant suite before calling a change done; CI runs them all.
@@ -31,7 +31,7 @@ Run the relevant suite before calling a change done; CI runs them all.
 
 These are invariants: breaking one can destroy a vault.
 
-1. **Never touch a real vault or `.env`.** Tests use temporary databases and `TELEGRAM_MOCK_MODE` or a fake Telegram server (see `parity/harness.ts`). Don't read, print or commit secrets.
+1. **Never touch a real vault or `.env`.** Tests use temporary databases and `TELEGRAM_MOCK_MODE` or a fake Telegram server (see `contract-tests/harness.ts`). Don't read, print or commit secrets.
 2. **Every write goes through `Uploads.upload()`.** Never write file or chunk rows directly from a route, the bot, WebDAV or the watcher; staging, publish checks and abort cleanup depend on it.
 3. **Persist before side effects.** Save each chunk's Telegram identity to the job manifest as soon as Telegram accepts it.
 4. **Never delete Telegram blobs inline.** Queue them with `changes.queueCleanup()`. Cleanup checks references, leases and backups first.
@@ -48,7 +48,7 @@ These are invariants: breaking one can destroy a vault.
 - Throw `VaultError(message, status)` for user-facing failures, and `StartupError` when the engine must not run.
 - Stream, don't buffer whole files: the engine targets 512 MB hosts. Uploads start only from a complete source.
 - Keep both builds working: AOT ships, and the regular build is its fallback.
-- Every fix gets a regression test: in `parity/tests/` if a client can see it, otherwise in `engine/tests/`.
+- Every fix gets a regression test: in `contract-tests/tests/` if a client can see it, otherwise in `engine/tests/`.
 
 ## Frontend conventions
 

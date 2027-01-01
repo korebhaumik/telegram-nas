@@ -131,7 +131,7 @@ export interface Finding {
 
 /** One vault, and at most one server process on it at a time. `await using` cleans both up. */
 export class Engine implements AsyncDisposable {
-  readonly root = realpathSync(mkdtempSync(join(tmpdir(), "telegram-nas-parity-")));
+  readonly root = realpathSync(mkdtempSync(join(tmpdir(), "telegram-nas-contract-")));
   url = "";
   /** May be changed while the engine is stopped, to hand the vault to another one. */
   command = engineCommand();

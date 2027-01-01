@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { timestamp, VaultFile } from "../db";
 import { loadSettings } from "../settings";
 
-const GOLDEN = join(import.meta.dir, "../../parity/golden");
+const GOLDEN = join(import.meta.dir, "../../contract-tests/golden");
 const folders: string[] = [];
 afterEach(() => folders.splice(0).forEach((folder) => rmSync(folder, { recursive: true })));
 

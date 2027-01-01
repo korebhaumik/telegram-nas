@@ -1,4 +1,4 @@
-/** Keys and chunks against the sample vaults in parity/golden, which real Python engines wrote. */
+/** Keys and chunks against the sample vaults in contract-tests/golden, which real Python engines wrote. */
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { createHash, randomBytes } from "node:crypto";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { type Chunk, openSegment, openSingle, sealedSize, sealSegment, SEGMENT_BYTES, segmentCount, segmentSpan, SINGLE } from "../chunks";
 import { type Bytes, open, parseSalt, seal, VaultKeys } from "../crypto";
 
-const GOLDEN = join(import.meta.dir, "../../parity/golden");
+const GOLDEN = join(import.meta.dir, "../../contract-tests/golden");
 const names = readdirSync(GOLDEN, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
 const PASSWORD = "parity-fake-master-password";
 

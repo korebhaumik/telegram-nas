@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "telegram-nas-parity",
+      "name": "telegram-nas-contract-tests",
       "devDependencies": {
         "@types/bun": "^1.5.0",
       },
