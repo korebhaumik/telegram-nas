@@ -23,6 +23,8 @@ Telegram-NAS is a personal NAS. A single Python engine keeps a virtual filesyste
 | `nas-engine/webdav_server/` | WsgiDAV provider bridged onto the engine's event loop |
 | `nas-engine/watcher/` | `LocalSyncDaemon`, a polling one-way sync of a local folder |
 | `nas-engine/tests/` | pytest suites; temporary vaults and mock Telegram only |
+| `engine/` | The planned Bun replacement for `nas-engine/`, not deployed yet; see `docs/bun-port-plan.md` |
+| `parity/` | Black-box tests shared by the Python engine and its planned Bun replacement |
 | `frontend/` | Next.js 16 / React 19 dashboard (App Router), Tailwind 4, built with Bun |
 | `docs/` | `SAFETY_FIXES.md` (remediation checklist), `range-reads.md` (chunk format research) |
 | `.github/workflows/` | Tests on PRs, Docker Hub image build on `main`, Northflank deploy |
@@ -47,6 +49,29 @@ Startup (`engine_lifespan` in `main.py`) runs in this order:
 Shutdown cancels these tasks in reverse order and closes HTTP clients and the database pool.
 
 `core/memory.py` tunes glibc malloc (mmap threshold, arena count) before heavy imports so 19 MiB buffers go back to the OS. The engine is sized to fit a 512 MB host.
+
+## Bun engine (not deployed yet)
+
+`engine/` replaces `nas-engine/` with one TypeScript process on Bun 1.5, compiled ahead of time to a single executable. It uses the same database, blobs, environment variables and HTTP interface, so either engine can open the vault after the other has stopped. Both take the same file lock. Everything below describes both engines; what differs is listed in `docs/bun-port-plan.md`.
+
+| Files | What they hold |
+| --- | --- |
+| `main.ts`, `commands.ts`, `app.ts` | Startup order, offline commands, and the wiring of services and HTTP servers |
+| `settings.ts`, `lock.ts`, `db.ts` | Settings and startup guards, the vault lock, SQLite with migrations and pinned facts |
+| `crypto.ts`, `chunks.ts` | Keys, and both chunk formats |
+| `tree.ts`, `changes.ts` | Reading the tree, and changing it |
+| `telegram.ts`, `cache.ts`, `reads.ts` | Bot API client, encrypted chunk cache, leased and verified reads |
+| `spool.ts`, `uploads.ts`, `sessions.ts`, `form.ts` | Staging, the only upload pipeline, resumable sessions, form uploads |
+| `cleanup.ts`, `maintenance.ts` | The only code that deletes blobs, and the loop that runs it |
+| `http.ts`, `router.ts`, `auth.ts`, `addresses.ts`, `throttle.ts`, `routes-*.ts`, `static.ts` | HTTP, login, the API and the dashboard files |
+| `webdav.ts`, `webdav-write.ts`, `digest.ts`, `locks.ts`, `xml.ts` | WebDAV |
+| `bot.ts`, `watcher.ts`, `backup.ts`, `audit.ts` | Admin bot, folder sync, recovery, and vault checks |
+
+Three design rules differ from the Python engine:
+
+- **Uploads stream.** A chunk is sealed and sent 1 MiB at a time. To resend it after a rate limit, the same plaintext is read again and sealed with the same key and nonce; if any tag then differs, the upload is given up, because a nonce must never seal two different texts.
+- **Uploads start only from a complete source.** A request that ends early never reaches the pipeline, so it can't replace a file.
+- **SQLite is synchronous.** A transaction never waits for anything, so requests can't interleave inside one.
 
 ## Data model
 
@@ -176,7 +201,9 @@ Visual design is described in `DESIGN.md`.
 
 - **Backend:** `cd nas-engine && uv run pytest -q`. Tests use temporary SQLite vaults with foreign keys and `TELEGRAM_MOCK_MODE`, and never read the real `.env`. They cover overwrite and cancel races, leases, cleanup, segment tampering, ranges, auth scopes and origins, migrations, WAL, backups and restore.
 - **Frontend:** `cd frontend && bun run test && bun run typecheck && bun run lint && bun run build:export`. Tests use Bun with jsdom.
-- **CI:** `test.yml` runs both suites plus `compileall` on every PR and push to `main`. `docker-publish.yml` builds `nas-engine/` and pushes timestamped and `latest` tags to Docker Hub. `docker-publish-bun.yml` does the same for `engine/`, once that exists: `bun-<time>` is the AOT build and `bun-<time>-jit` the regular one. `deploy-northflank.yml` then deploys the engine named by the repository variable `NORTHFLANK_ENGINE`: `python` (the default), `bun` or `bun-jit`.
+- **Parity:** `cd parity && bun run typecheck && bun run test`. Starts an engine as a separate process on a temporary vault, and can stop it, kill it and audit what is left. The harness refuses settings that could reach a real vault, bot or network. `fake-telegram.ts` stands in for the Bot API and can rate-limit, lose replies, cut or corrupt downloads and refuse deletions. `ENGINE_CMD` selects the engine.
+- **Bun engine:** `cd engine && bun run ci`. Type checks, unit tests and, as soon as it serves requests, the parity tests against both the AOT and the regular build.
+- **CI:** `test.yml` runs all suites plus `compileall` on every PR and push to `main`. `docker-publish.yml` builds `nas-engine/` and pushes timestamped and `latest` tags to Docker Hub. `docker-publish-bun.yml` does the same for `engine/`: `bun-<time>` is the AOT build and `bun-<time>-jit` the regular one. `deploy-northflank.yml` then deploys the engine named by the repository variable `NORTHFLANK_ENGINE`: `python` (the default), `bun` or `bun-jit`.
 
 Automated tests don't certify live Telegram behavior or real Finder interoperability. `docs/SAFETY_FIXES.md` lists the manual acceptance checks still outstanding.
 

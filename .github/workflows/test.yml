@@ -22,6 +22,40 @@ jobs:
       - run: python -m compileall -q api core database telegram_driver watcher webdav_server main.py config.py
         working-directory: nas-engine
 
+  parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+      - run: python -m pip install -r nas-engine/requirements.txt
+      - run: bun install --frozen-lockfile
+        working-directory: parity
+      - run: bun run typecheck && bun run test
+        working-directory: parity
+
+  engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+      - run: python -m pip install -r nas-engine/requirements.txt
+      - run: bun install --frozen-lockfile
+        working-directory: parity
+      - run: bun install --frozen-lockfile
+        working-directory: engine
+      - run: bun run ci
+        working-directory: engine
+
   frontend:
     runs-on: ubuntu-latest
     steps:

@@ -1,0 +1,3 @@
+# Sample vaults are compared byte for byte.
+*.bin binary
+*.sqlite binary
