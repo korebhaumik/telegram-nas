@@ -176,10 +176,13 @@ Python bugs that Bun must not copy. The parity suite requires the right behaviou
 - Locking a name that does not exist yet answers 500, but still blocks the name.
 - Deleting a system file such as `.DS_Store` over WebDAV answers 500.
 
+Differences in the Bun engine that no client depends on:
+
+- Validation errors keep the status 422 and name the field at fault, but word the message differently.
+- There are no `/docs` and `/openapi.json` pages.
+
 Likely candidates, to decide when the tests reach them:
 
-- The automatic `/docs` and `/openapi.json` pages from FastAPI disappear.
-- Exact wording of validation errors, as long as the status code and the `detail` field remain.
 - Guessed file types for unusual extensions.
 
 ## Decisions needed
