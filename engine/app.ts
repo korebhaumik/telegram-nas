@@ -16,6 +16,7 @@ import { addTreeRoutes } from "./routes-write";
 import type { Settings } from "./settings";
 import { Dashboard } from "./static";
 import { Telegram, TelegramError } from "./telegram";
+import { Uploads } from "./uploads";
 import { WebDav } from "./webdav";
 
 export interface Services {
@@ -24,6 +25,7 @@ export interface Services {
   keys: VaultKeys;
   tree: Changes;
   changes: Changes;
+  uploads: Uploads;
   telegram: Telegram;
   cache: Cache;
   reader: Reader;
@@ -33,8 +35,9 @@ export interface Services {
 export function createServices(settings: Settings, { store, keys }: Vault): Services {
   const changes = new Changes(store), telegram = new Telegram(settings);
   const cache = new Cache(settings.cacheDir, settings.cacheMaxBytes, settings.telegram.hosted);
+  const uploads = new Uploads(store, changes, keys, telegram, cache, settings.chunkBytes, settings.maxConcurrentUploads);
   return {
-    settings, store, keys, tree: changes, changes, telegram, cache, reader: new Reader(store, changes, keys, telegram, cache),
+    settings, store, keys, tree: changes, changes, telegram, cache, uploads, reader: new Reader(store, changes, keys, telegram, cache),
     state: { online: false, maintenanceError: null },
   };
 }
