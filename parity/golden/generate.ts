@@ -1,7 +1,9 @@
 /**
- * Writes the sample vaults: `bun golden/generate.ts [name...]`. Needs the Python engine's dependencies.
+ * Writes the sample vaults: `bun golden/generate.ts [name...]`. PYTHON must name an interpreter
+ * with the dependencies that version lists in nas-engine/requirements.txt.
  *
- * Real past versions of the Python engine make them, so they hold what those versions really stored.
+ * Real past versions of the former Python engine, taken from git, make them, so they hold what those
+ * versions really stored.
  * Run it only to add a vault. Replacing one would drop the proof that existing data still opens.
  */
 import { Database } from "bun:sqlite";
@@ -11,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "../client";
 import { FakeTelegram } from "../fake-telegram";
-import { Engine, engineCommand, type Settings } from "../harness";
+import { Engine, type Settings } from "../harness";
 import { GOLDEN, type Golden, type Sample } from "./vault";
 
 const REPO = join(GOLDEN, "../..");
@@ -33,7 +35,7 @@ const RECIPES: Record<string, Recipe> = {
   "first-modes-none": { commit: "65f2805", settings: { ENCRYPTION_MODE: "none" } },
   // The last version that sealed a whole chunk at once.
   "before-segments": { commit: "b25eb06~1", settings: { ENCRYPTION_MODE: "aes_256" } },
-  // Today's format. Two segments in one chunk, then two chunks.
+  // The format still in use. Two segments in one chunk, then two chunks.
   "segments-aes-256": { commit: "3d1fc26", settings: { ENCRYPTION_MODE: "aes_256" }, large: MIB + 1000 },
   "segments-aes-128": { commit: "3d1fc26", settings: { ENCRYPTION_MODE: "aes_128", CHUNK_SIZE_MB: "1" }, large: MIB + 1000 },
   "current-none": { commit: "3d1fc26", settings: { ENCRYPTION_MODE: "none", CHUNK_SIZE_MB: "1", PBKDF2_ITERATIONS: "5" }, large: MIB + 1000 },
@@ -61,7 +63,7 @@ async function generate(name: string, { commit, settings, large }: Recipe): Prom
   const source = mkdtempSync(join(tmpdir(), "golden-"));
   try {
     checkout(commit, source);
-    process.env.ENGINE_CMD = JSON.stringify([engineCommand("")[0], join(source, "nas-engine/main.py")]);
+    process.env.ENGINE_CMD = JSON.stringify([process.env.PYTHON ?? "python3", join(source, "nas-engine/main.py")]);
     await using telegram = await FakeTelegram.start();
     const own = { ...settings, NAS_MASTER_PASSWORD: PASSWORD };
     await using engine = new Engine({ ...telegram.settings, ...own, WEB_AUTH_ENABLED: "false", WATCHER_ENABLED: "false" });

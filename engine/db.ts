@@ -1,6 +1,6 @@
 /**
- * The vault's SQLite file. The tables are those of the Python engine, which must stay able to reopen the
- * vault, so nothing here may change them beyond the additive columns Python adds itself.
+ * The vault's SQLite file. The tables are those of the former Python engine, and existing vaults hold them
+ * as they are, so they may only gain columns, with a default.
  *
  * bun:sqlite is synchronous: a transaction can't be interleaved as long as nothing awaits inside it.
  */
@@ -47,7 +47,7 @@ const TABLES: Record<string, string[]> = {
   ],
 };
 
-/** Columns that newer Python versions added. New ones may only be added, with a default. */
+/** Columns that later versions added. New ones may only be added, with a default. */
 const ADDED_COLUMNS: [table: string, column: string, type: string][] = [
   ["file_nodes", "revision", "INTEGER NOT NULL DEFAULT 0"],
   ["file_nodes", "chunks_count", "INTEGER NOT NULL DEFAULT 0"],
@@ -58,7 +58,7 @@ const ADDED_COLUMNS: [table: string, column: string, type: string][] = [
   ["remote_cleanup", "next_attempt_at", "DATETIME"],
 ];
 
-/** Python stores UTC as text with microseconds, and both engines compare it as text. */
+/** UTC as text with microseconds, as vaults have always stored it, because it is compared as text. */
 export const timestamp = (at: number = Date.now()): string => `${new Date(at).toISOString().slice(0, -1).replace("T", " ")}000`;
 
 type Row = Record<string, unknown>;

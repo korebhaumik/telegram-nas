@@ -3,7 +3,6 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { connect } from "node:net";
 import { Client } from "../client";
 import { Engine } from "../harness";
-import { fixedInPort } from "../known-bugs";
 
 let engine: Engine, api: Client;
 beforeAll(async () => {
@@ -202,9 +201,9 @@ describe("download", () => {
     }
   });
 
-  // The Python engine compares the type exactly, so "text/html;charset=utf-8" is shown inline.
+  // The former Python engine compared the type exactly, so "text/html;charset=utf-8" was shown inline.
   // The CSP sandbox header still applies.
-  fixedInPort("never shows active documents inline when their type has parameters", async () => {
+  test("never shows active documents inline when their type has parameters", async () => {
     const path = await folder();
     for (const type of ["text/html;charset=utf-8", "Text/HTML ; charset=utf-8", "image/svg+xml;x=y"]) {
       const node = await api.publish(path, `${crypto.randomUUID()}.bin`, "x", type);

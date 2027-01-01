@@ -68,7 +68,7 @@ function reader(env: Env) {
   };
 }
 
-/** The folder that holds the database, and with it the lock. Python follows links here, so both engines must. */
+/** The folder that holds the database, and with it the lock. Links are followed, so that two names for one vault share its lock. */
 function vaultFolder(database: string): string {
   if (existsSync(database)) return dirname(realpathSync(database));
   let folder = dirname(database);

@@ -1,13 +1,13 @@
 name: Deploy to Northflank CD
 
-# The repository variable NORTHFLANK_ENGINE decides which engine new builds deploy:
-#   python (or not set)  the Python engine
-#   bun                  the AOT build of the Bun engine
-#   bun-jit              the regular build, when only AOT misbehaves
-# Any other value deploys nothing. A manual run deploys exactly the tag it is given.
+# The repository variable NORTHFLANK_ENGINE decides what a new build deploys:
+#   bun (or not set)  the AOT build
+#   bun-jit           the regular build, when only AOT misbehaves
+# Any other value deploys nothing, for example `hold` to stay on an older image. A manual run deploys
+# exactly the tag it is given.
 on:
   workflow_run:
-    workflows: ["Build and Push Telegram-NAS Engine", "Build and Push Bun Engine"]
+    workflows: ["Build and Push Bun Engine"]
     types:
       - completed
     branches:
@@ -15,9 +15,8 @@ on:
   workflow_dispatch:
     inputs:
       image_tag:
-        description: "Docker image tag to deploy ('latest' is the newest Python engine; others look like '2026-09-13-22-00', 'bun-2027-02-01-10-00' or 'bun-2027-02-01-10-00-jit')"
-        required: false
-        default: "latest"
+        description: "Docker image tag to deploy, such as 'bun-2027-02-01-10-00' or 'bun-2027-02-01-10-00-jit'"
+        required: true
 
 env:
   IMAGE_NAME: telegram-nas
@@ -34,10 +33,7 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event != 'pull_request' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      ((github.event.workflow_run.name == 'Build and Push Telegram-NAS Engine' &&
-      (vars.NORTHFLANK_ENGINE == '' || vars.NORTHFLANK_ENGINE == 'python')) ||
-      (github.event.workflow_run.name == 'Build and Push Bun Engine' &&
-      (vars.NORTHFLANK_ENGINE == 'bun' || vars.NORTHFLANK_ENGINE == 'bun-jit')))) }}
+      (vars.NORTHFLANK_ENGINE == '' || vars.NORTHFLANK_ENGINE == 'bun' || vars.NORTHFLANK_ENGINE == 'bun-jit')) }}
 
     steps:
       - name: Download Build Tag Artifact
@@ -57,10 +53,8 @@ jobs:
           if [ -f "docker-tag.txt" ]; then
             TAG=$(cat docker-tag.txt | tr -d '[:space:]')
             if [ "$ENGINE" = "bun-jit" ]; then TAG="$TAG-jit"; fi
-          elif [ -n "$INPUT_TAG" ]; then
-            TAG="$INPUT_TAG"
           else
-            TAG="latest"
+            TAG="$INPUT_TAG"
           fi
           DOCKER_USER="${{ secrets.DOCKERHUB_USERNAME }}"
           echo "image_path=${DOCKER_USER}/${{ env.IMAGE_NAME }}:${TAG}" >> $GITHUB_OUTPUT

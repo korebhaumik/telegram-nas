@@ -16,13 +16,13 @@ A personal NAS that keeps your files as encrypted chunks in a Telegram chat. Bro
 
 ## Setup
 
-Requires macOS or Linux, Python 3.10+ with [uv](https://docs.astral.sh/uv/), and [Bun](https://bun.sh).
+Requires macOS or Linux and [Bun](https://bun.sh) 1.5.
 
 **1. Configure the engine**
 
 ```sh
-cd nas-engine
-uv sync
+cd engine
+bun install
 cp .env.example .env && chmod 600 .env
 ```
 
@@ -37,7 +37,7 @@ Fill in `.env`:
 **2. Run the engine**
 
 ```sh
-uv run python main.py
+bun run start
 ```
 
 The API listens on `http://127.0.0.1:8080`.
@@ -59,14 +59,14 @@ Open Finder → **Connect to Server** (`Cmd+K`) → `http://127.0.0.1:8080/webda
 ### Docker
 
 ```sh
-docker build -t telegram-nas nas-engine
-docker run -d --name telegram-nas -p 8080:8080 --env-file nas-engine/.env -v telegram-nas-data:/app/data telegram-nas
+docker build -t telegram-nas engine
+docker run -d --name telegram-nas -p 8080:8080 --env-file engine/.env -v telegram-nas-data:/app/data telegram-nas
 ```
 
 ## Tests
 
 ```sh
-cd nas-engine && uv run pytest -q
+cd parity && bun install && cd ../engine && bun run ci
 cd frontend && bun run test && bun run typecheck && bun run lint
 ```
 
