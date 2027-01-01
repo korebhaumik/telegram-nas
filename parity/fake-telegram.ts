@@ -45,6 +45,13 @@ export interface Call {
   range?: string;
 }
 
+/** One request that the fake keeps waiting, so a test can act at an exact step. */
+export interface Hold {
+  /** Resolves once the request has arrived and waits. */
+  reached: Promise<void>;
+  release(): void;
+}
+
 class ApiError extends Error {
   constructor(readonly status: number, description: string, readonly parameters?: object) {
     super(description);
@@ -57,6 +64,7 @@ export class FakeTelegram implements AsyncDisposable {
   /** What the channel holds now, by message ID. */
   readonly documents = new Map<number, Document>();
   private readonly faults = new Map<Method, Fault[]>();
+  private readonly holds: { method: Method; when: "before" | "after"; skip: number; wait: () => Promise<void> }[] = [];
   private nextId = 1;
 
   private constructor(private readonly server: Server) {}
@@ -87,6 +95,13 @@ export class FakeTelegram implements AsyncDisposable {
     this.faults.set(method, [...(this.faults.get(method) ?? []), ...faults]);
   }
 
+  /** Keeps one call waiting: before it takes effect, or after, with only the reply missing. `skip` lets earlier calls pass. */
+  hold(method: Method, when: "before" | "after", skip = 0): Hold {
+    const arrival = Promise.withResolvers<void>(), exit = Promise.withResolvers<void>();
+    this.holds.push({ method, when, skip, wait: () => (arrival.resolve(), exit.promise) });
+    return { reached: arrival.promise, release: exit.resolve };
+  }
+
   /** Faults that no call has used yet. A test that expects a fault should end with none. */
   get unusedFaults(): number {
     return [...this.faults.values()].reduce((count, queue) => count + queue.length, 0);
@@ -113,7 +128,7 @@ export class FakeTelegram implements AsyncDisposable {
     try {
       const path = decodeURIComponent(new URL(request.url ?? "/", "http://fake").pathname);
       const body = await readBody(request);
-      if (path.startsWith("/file/")) this.download(path, request, response);
+      if (path.startsWith("/file/")) await this.download(path, request, response);
       else await this.call(path, body, request, response);
     } catch (error) {
       if (response.headersSent || request.destroyed && !request.complete) return void response.destroy();
@@ -131,8 +146,11 @@ export class FakeTelegram implements AsyncDisposable {
     const params = await readParams(body, request.headers["content-type"] ?? "");
     this.calls.push({ method, params });
     if (bot !== `bot${TOKEN}`) throw new ApiError(401, "Unauthorized");
+    const held = this.nextHold(method as Method);
+    if (held?.when === "before") await held.wait();
     const fault = this.nextFault(method as Method);
     const result = this.run(method, params);
+    if (held?.when === "after") await held.wait();
     if (fault?.kind === "dropReply") return void response.destroy();
     reply(response, 200, { ok: true, result });
   }
@@ -167,9 +185,10 @@ export class FakeTelegram implements AsyncDisposable {
     return true;
   }
 
-  private download(path: string, request: IncomingMessage, response: ServerResponse): void {
+  private async download(path: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
     const range = request.headers.range;
     this.calls.push({ method: "download", params: { path }, range });
+    await this.nextHold("download")?.wait();
     const document = this.find((item) => path === `/file/bot${TOKEN}/${item.path}`);
     if (!document) throw new ApiError(404, "Not Found");
     const fault = this.nextFault("download");
@@ -204,6 +223,11 @@ export class FakeTelegram implements AsyncDisposable {
     if (fault.kind === "refuse") throw new ApiError(fault.status, fault.description);
     if (fault.kind !== "dropReply" && method !== "download") throw new Error(`${fault.kind} only applies to downloads`);
     return fault;
+  }
+
+  private nextHold(method: Method) {
+    const index = this.holds.findIndex((hold) => hold.method === method && hold.skip-- === 0);
+    return index < 0 ? undefined : this.holds.splice(index, 1)[0];
   }
 
   private find(match: (document: Document) => boolean): Document | undefined {
