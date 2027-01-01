@@ -24,7 +24,7 @@ Telegram-NAS is a personal NAS. A single Python engine keeps a virtual filesyste
 | `nas-engine/watcher/` | `LocalSyncDaemon`, a polling one-way sync of a local folder |
 | `nas-engine/tests/` | pytest suites; temporary vaults and mock Telegram only |
 | `engine/` | The planned Bun replacement for `nas-engine/`, not deployed yet; see `docs/bun-port-plan.md` |
-| `parity/` | Black-box tests shared by the Python engine and its planned Bun replacement |
+| `parity/` | Black-box tests shared by the Python engine and its Bun replacement |
 | `frontend/` | Next.js 16 / React 19 dashboard (App Router), Tailwind 4, built with Bun |
 | `docs/` | `SAFETY_FIXES.md` (remediation checklist), `range-reads.md` (chunk format research) |
 | `.github/workflows/` | Tests on PRs, Docker Hub image build on `main`, Northflank deploy |
