@@ -110,7 +110,7 @@ Of the 119 existing Python tests, 68 are in files that already use HTTP at least
 
 ### Stage 2: foundations
 
-Items 9 to 23 are built, in `engine/`. What remains is the check against a copy of the real database (stage 3), a Finder sign-in by hand (item 14), and items 26 and 27.
+Items 9 to 23 are built, in `engine/`. What remains is saving, renaming and deleting from Finder with the complete engine, and items 26 and 27.
 
 The new engine goes in `engine/`, pinned to Bun 1.5.0. From item 9 on, CI runs each test against both builds.
 
@@ -130,6 +130,8 @@ This build contains no upload, cleanup, backup or bot code, so it cannot delete 
 14. **WebDAV reads**, Basic and Digest login, and static dashboard files. Check a Finder sign-in by hand.
 
 **Gate:** all read, auth and range tests pass. You then run it against a **copy** of your real database with an empty cache, and compare the hashes of a sample of files. This needs your bot token and master password, so you run it yourself.
+
+**Result (2027-01-01):** passed, as reported by the owner. The read-only build opened a copy of the local vault, the sampled downloads matched the hashes that Python stored, and Finder signed in, listed folders and read files. Deleting from Finder was refused, as it must be in this build.
 
 ### Stage 4: writes
 
