@@ -110,6 +110,8 @@ Of the 119 existing Python tests, 68 are in files that already use HTTP at least
 
 ### Stage 2: foundations
 
+Items 9 to 23 are built, in `engine/`. What remains is the check against a copy of the real database (stage 3), a Finder sign-in by hand (item 14), and items 26 and 27.
+
 The new engine goes in `engine/`, pinned to Bun 1.5.0. From item 9 on, CI runs each test against both builds.
 
 8. **Measure first.** Done, see the result above. Compare any later build with *streaming* Python, not with Python today.
@@ -139,6 +141,16 @@ This build contains no upload, cleanup, backup or bot code, so it cannot delete 
 20. **Admin bot.**
 21. **Folder watcher.**
 
+**Result (2027-01-01):** the complete engine, in the same test as above and in the images from item 24:
+
+| Version | Peak | Limit | Health check answers after | Three downloads at once |
+| --- | --- | --- | --- | --- |
+| Bun AOT | 79 MiB | 100 MiB | 0.4 s | 54 MiB/s |
+| Bun, regular | 116 MiB | 133 MiB | 0.5 s | 53 MiB/s |
+| Python today | 253 MiB | | 2.1 s | 60 MiB/s |
+
+Peak is the engine process's highest resident memory, as the median of three fresh containers (arm64, 512 MB, 1 CPU). The randomized switching test found no difference between the engines.
+
 **Gate:** the full parity suite passes, including crash tests. A randomized test then alternates Python and Bun on one fake vault, running `audit --remote` after every switch.
 
 ### Stage 5: recovery
@@ -152,6 +164,8 @@ This build contains no upload, cleanup, backup or bot code, so it cannot delete 
 
 24. **Docker images and deploy workflow.** Build both versions and publish them under separate tags at first, so the automatic deploy keeps shipping Python.
 25. **Rehearse the fallback.** On a fake vault, switch AOT to regular Bun to Python and back, with uploads in between and `audit --remote` after each switch. Compare memory, startup and sustained downloads of both builds on Linux amd64.
+    - Done on 2027-01-01, on arm64 and on emulated amd64: seven switches on one volume, with every earlier file intact and a clean audit each time.
+    - Still open: speed on real amd64 hardware, because emulation says nothing about that.
 26. **Switch production**, following the steps below.
 27. **Remove Python** after 30 days without a rollback. Schema changes are allowed again from here.
 
