@@ -1,0 +1,62 @@
+{
+  "engine": "65f2805",
+  "settings": {
+    "ENCRYPTION_MODE": "aes_128",
+    "NAS_MASTER_PASSWORD": "golden-fake-master-password-é"
+  },
+  "salt": "9b4ed1c0080779a1e873cbe880d2e6f2",
+  "folders": [
+    "/Inbox",
+    "/Inbox/Letters 2026",
+    "/Inbox/Letters 2026/été 😀"
+  ],
+  "files": [
+    {
+      "path": "/Inbox/hello.txt",
+      "size": 21,
+      "sha256": "aa1420cc9a75e454cce4399e537191c22aba2b2296d70fc6a557fc238aa448bd"
+    },
+    {
+      "path": "/Inbox/empty.txt",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "/Inbox/Letters 2026/été 😀/日本語 naïve.md",
+      "size": 10,
+      "sha256": "e71f5039e13af3a960b2e050f06c122c7f0685282bbc9b137be353fd3c08e857"
+    }
+  ],
+  "trashed": {
+    "path": "/Inbox/old plans.txt",
+    "size": 19,
+    "sha256": "e5f9e5e4f2182a2e3ba99350da6f135a38f31f5d3efadaef047fdd336ea51584"
+  },
+  "backup": 4,
+  "documents": [
+    {
+      "messageId": 1,
+      "fileId": "BQAC-1-25cb77c9-139b-420e-bdb8-69a47dcd96be",
+      "path": "documents/file_1.bin",
+      "pinned": false
+    },
+    {
+      "messageId": 2,
+      "fileId": "BQAC-2-80c02d26-a4ce-4b8b-8c86-a9481cedb98e",
+      "path": "documents/file_2.bin",
+      "pinned": false
+    },
+    {
+      "messageId": 3,
+      "fileId": "BQAC-3-e1301146-541f-46b6-b396-c28213563f98",
+      "path": "documents/file_3.bin",
+      "pinned": false
+    },
+    {
+      "messageId": 4,
+      "fileId": "BQAC-4-505ef8b0-1101-470e-89b9-1a7ec073ef1b",
+      "path": "documents/file_4.bin",
+      "pinned": false
+    }
+  ]
+}
