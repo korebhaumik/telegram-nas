@@ -33,7 +33,7 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event != 'pull_request' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      (vars.NORTHFLANK_ENGINE == '' || vars.NORTHFLANK_ENGINE == 'bun' || vars.NORTHFLANK_ENGINE == 'bun-jit'))) }}
+      (vars.NORTHFLANK_ENGINE == '' || vars.NORTHFLANK_ENGINE == 'bun' || vars.NORTHFLANK_ENGINE == 'bun-jit')) }}
 
     steps:
       - name: Download Build Tag Artifact
