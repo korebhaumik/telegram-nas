@@ -96,6 +96,14 @@ export class FakeTelegram implements AsyncDisposable {
     return this.calls.filter((call) => call.method === method);
   }
 
+  /** Fills the channel with documents saved from an earlier run. New ones get higher message IDs. */
+  load(documents: Iterable<Document>): void {
+    for (const document of documents) {
+      this.documents.set(document.messageId, { ...document });
+      this.nextId = Math.max(this.nextId, document.messageId + 1);
+    }
+  }
+
   async [Symbol.asyncDispose](): Promise<void> {
     this.server.closeAllConnections();
     await new Promise((closed) => this.server.close(closed));

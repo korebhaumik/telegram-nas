@@ -1,0 +1,80 @@
+{
+  "engine": "3d1fc26",
+  "settings": {
+    "ENCRYPTION_MODE": "aes_128",
+    "CHUNK_SIZE_MB": "1",
+    "NAS_MASTER_PASSWORD": "golden-fake-master-password-é"
+  },
+  "salt": "8f2609fbc7301c74ac5f7d59c535b095",
+  "folders": [
+    "/Inbox",
+    "/Inbox/Letters 2026",
+    "/Inbox/Letters 2026/été 😀"
+  ],
+  "files": [
+    {
+      "path": "/Inbox/hello.txt",
+      "size": 21,
+      "sha256": "aa1420cc9a75e454cce4399e537191c22aba2b2296d70fc6a557fc238aa448bd"
+    },
+    {
+      "path": "/Inbox/empty.txt",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "/Inbox/Letters 2026/été 😀/日本語 naïve.md",
+      "size": 10,
+      "sha256": "e71f5039e13af3a960b2e050f06c122c7f0685282bbc9b137be353fd3c08e857"
+    },
+    {
+      "path": "/Inbox/large.bin",
+      "size": 1049576,
+      "sha256": "5eff6e73da1ff139f459d7bcd6fce21b74e6f445c819b6e364335bf0fc07a5df"
+    }
+  ],
+  "trashed": {
+    "path": "/Inbox/old plans.txt",
+    "size": 19,
+    "sha256": "e5f9e5e4f2182a2e3ba99350da6f135a38f31f5d3efadaef047fdd336ea51584"
+  },
+  "backup": 6,
+  "documents": [
+    {
+      "messageId": 1,
+      "fileId": "BQAC-1-4d1990c2-9f8a-4e83-b04f-bd61851f0cfa",
+      "path": "documents/file_1.bin",
+      "pinned": false
+    },
+    {
+      "messageId": 2,
+      "fileId": "BQAC-2-36853179-00f8-4631-a9b0-51661087da08",
+      "path": "documents/file_2.bin",
+      "pinned": false
+    },
+    {
+      "messageId": 3,
+      "fileId": "BQAC-3-3768d4b2-31db-4b21-b4ae-e27386f23663",
+      "path": "documents/file_3.bin",
+      "pinned": false
+    },
+    {
+      "messageId": 4,
+      "fileId": "BQAC-4-e6c50594-a54c-48f6-9f45-13390e96da07",
+      "path": "documents/file_4.bin",
+      "pinned": false
+    },
+    {
+      "messageId": 5,
+      "fileId": "BQAC-5-9a03afea-577d-4314-aa14-29d83d428b3d",
+      "path": "documents/file_5.bin",
+      "pinned": false
+    },
+    {
+      "messageId": 6,
+      "fileId": "BQAC-6-080a79a8-cc14-429c-81bd-91ef0fccf500",
+      "path": "documents/file_6.bin",
+      "pinned": true
+    }
+  ]
+}

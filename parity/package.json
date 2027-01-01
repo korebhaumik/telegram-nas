@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "bun test",
+    "test": "bun test --max-concurrency 4",
     "typecheck": "bun check"
   },
   "devDependencies": {
