@@ -1,0 +1,115 @@
+/** Puts the engine together: the vault, its services, and the HTTP server in front of them. */
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { ProxyTrust } from "./addresses";
+import { applyCors, Auth } from "./auth";
+import type { VaultKeys } from "./crypto";
+import type { Store, Vault } from "./db";
+import { messageOf, VaultError } from "./errors";
+import { Exchange, InvalidRequest } from "./http";
+import { log } from "./log";
+import { Router } from "./router";
+import { addReadRoutes } from "./routes-read";
+import type { Settings } from "./settings";
+import { Telegram, TelegramError } from "./telegram";
+import { Tree } from "./tree";
+
+export interface Services {
+  settings: Settings;
+  store: Store;
+  keys: VaultKeys;
+  tree: Tree;
+  telegram: Telegram;
+  state: { online: boolean; maintenanceError: string | null };
+}
+
+export function createServices(settings: Settings, { store, keys }: Vault): Services {
+  const tree = new Tree(store), telegram = new Telegram(settings);
+  return {
+    settings, store, keys, tree, telegram, state: { online: false, maintenanceError: null },
+  };
+}
+
+type Handler = (exchange: Exchange) => Promise<void>;
+
+export async function checkTelegram({ telegram, state }: Services): Promise<void> {
+  try {
+    await telegram.verify();
+    state.online = true;
+  } catch (error) {
+    state.online = false;
+    if (error instanceof TelegramError && error.kind === "auth") log.error("TELEGRAM_BOT_TOKEN is invalid or revoked. Uploads and uncached downloads will fail until it is corrected.");
+    else log.warn(`Telegram dependency check failed: ${messageOf(error)}`);
+  }
+}
+
+/** Turns whatever went wrong into the answer a client should see. Details that only the log needs stay there. */
+function answerError(exchange: Exchange, error: unknown): void {
+  if (exchange.response.destroyed) return;
+  const known = error instanceof TelegramError ? error.answer : error;
+  if (error instanceof TelegramError) log.warn(messageOf(error));
+  if (known instanceof InvalidRequest) return exchange.json({ detail: [{ type: "invalid", loc: known.where, msg: known.message }] }, 422);
+  if (known instanceof VaultError) {
+    // A refused range has no body, as the Python engine answers it.
+    return known.status === 416 ? exchange.send(416, "", known.headers) : exchange.json({ detail: known.message }, known.status, known.headers);
+  }
+  log.error(`${exchange.method} ${exchange.path} failed: ${error instanceof Error ? error.stack : String(error)}`);
+  exchange.json({ detail: "Internal Server Error" }, 500);
+}
+
+export class App {
+  private readonly servers: Server[] = [];
+  private readonly running = new Set<Promise<void>>();
+  private readonly proxies: ProxyTrust;
+
+  constructor(private readonly services: Services) {
+    this.proxies = new ProxyTrust(services.settings.trustedProxies);
+  }
+
+  async listen(): Promise<void> {
+    const { settings } = this.services;
+    const auth = new Auth(settings), api = new Router();
+    api.on("POST", "/api/auth/session", (exchange) => exchange.json(auth.session()));
+    addReadRoutes(api, this.services);
+
+    await this.serve(settings.host, settings.port, async (exchange) => {
+      const isApi = exchange.path === "/api" || exchange.path.startsWith("/api/");
+      if (applyCors(exchange, settings, auth)) return;
+      if (isApi) {
+        if (exchange.method !== "OPTIONS") auth.require(exchange);
+        return api.handle(exchange);
+      }
+      throw new VaultError("Not Found", 404);
+    });
+  }
+
+  private async serve(host: string, port: number, handler: Handler): Promise<void> {
+    const server = createServer((request, response) => {
+      const work = this.handle(request, response, handler).finally(() => this.running.delete(work));
+      this.running.add(work);
+    });
+    server.requestTimeout = 0; // A large upload over a slow line takes as long as it takes.
+    await new Promise<void>((ready, fail) => server.once("error", fail).listen(port, host, ready));
+    this.servers.push(server);
+  }
+
+  private async handle(request: IncomingMessage, response: ServerResponse, handler: Handler): Promise<void> {
+    const exchange = new Exchange(request, response, this.proxies);
+    response.on("error", () => {}); // The client went away; the signal has already said so.
+    response.on("finish", () => log.info(`${exchange.client} "${exchange.method} ${request.url}" ${response.statusCode}`));
+    try {
+      await handler(exchange);
+    } catch (error) {
+      answerError(exchange, error);
+    }
+  }
+
+  /** Lets running requests finish for a few seconds, then ends them. */
+  async close(): Promise<void> {
+    for (const server of this.servers) server.close();
+    for (const server of this.servers) server.closeIdleConnections();
+    const settled = () => Promise.allSettled([...this.running]);
+    await Promise.race([settled(), Bun.sleep(5000)]);
+    for (const server of this.servers) server.closeAllConnections();
+    await Promise.race([settled(), Bun.sleep(3000)]);
+  }
+}
