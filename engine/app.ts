@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { ProxyTrust } from "./addresses";
 import { applyCors, Auth } from "./auth";
 import { Cache } from "./cache";
+import { Changes } from "./changes";
 import type { VaultKeys } from "./crypto";
 import type { Store, Vault } from "./db";
 import { messageOf, VaultError } from "./errors";
@@ -11,17 +12,18 @@ import { log } from "./log";
 import { Reader } from "./reads";
 import { Router } from "./router";
 import { addReadRoutes } from "./routes-read";
+import { addTreeRoutes } from "./routes-write";
 import type { Settings } from "./settings";
 import { Dashboard } from "./static";
 import { Telegram, TelegramError } from "./telegram";
-import { Tree } from "./tree";
 import { WebDav } from "./webdav";
 
 export interface Services {
   settings: Settings;
   store: Store;
   keys: VaultKeys;
-  tree: Tree;
+  tree: Changes;
+  changes: Changes;
   telegram: Telegram;
   cache: Cache;
   reader: Reader;
@@ -29,10 +31,10 @@ export interface Services {
 }
 
 export function createServices(settings: Settings, { store, keys }: Vault): Services {
-  const tree = new Tree(store), telegram = new Telegram(settings);
+  const changes = new Changes(store), telegram = new Telegram(settings);
   const cache = new Cache(settings.cacheDir, settings.cacheMaxBytes, settings.telegram.hosted);
   return {
-    settings, store, keys, tree, telegram, cache, reader: new Reader(store, tree, keys, telegram, cache),
+    settings, store, keys, tree: changes, changes, telegram, cache, reader: new Reader(store, changes, keys, telegram, cache),
     state: { online: false, maintenanceError: null },
   };
 }
@@ -78,6 +80,7 @@ export class App {
     const auth = new Auth(settings), dashboard = new Dashboard(settings.homeDir), api = new Router();
     api.on("POST", "/api/auth/session", (exchange) => exchange.json(auth.session()));
     addReadRoutes(api, this.services);
+    addTreeRoutes(api, this.services);
 
     const { webdav } = settings;
     const dav = webdav.enabled ? new WebDav(this.services, webdav.mount.replace(/\/+$/, "")) : null;
