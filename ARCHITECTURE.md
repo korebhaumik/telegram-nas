@@ -23,6 +23,7 @@ Telegram-NAS is a personal NAS. A single Python engine keeps a virtual filesyste
 | `nas-engine/webdav_server/` | WsgiDAV provider bridged onto the engine's event loop |
 | `nas-engine/watcher/` | `LocalSyncDaemon`, a polling one-way sync of a local folder |
 | `nas-engine/tests/` | pytest suites; temporary vaults and mock Telegram only |
+| `parity/` | Black-box tests shared by the Python engine and its planned Bun replacement |
 | `frontend/` | Next.js 16 / React 19 dashboard (App Router), Tailwind 4, built with Bun |
 | `docs/` | `SAFETY_FIXES.md` (remediation checklist), `range-reads.md` (chunk format research) |
 | `.github/workflows/` | Tests on PRs, Docker Hub image build on `main`, Northflank deploy |
@@ -176,7 +177,8 @@ Visual design is described in `DESIGN.md`.
 
 - **Backend:** `cd nas-engine && uv run pytest -q`. Tests use temporary SQLite vaults with foreign keys and `TELEGRAM_MOCK_MODE`, and never read the real `.env`. They cover overwrite and cancel races, leases, cleanup, segment tampering, ranges, auth scopes and origins, migrations, WAL, backups and restore.
 - **Frontend:** `cd frontend && bun run test && bun run typecheck && bun run lint && bun run build:export`. Tests use Bun with jsdom.
-- **CI:** `test.yml` runs both suites plus `compileall` on every PR and push to `main`. `docker-publish.yml` builds `nas-engine/` and pushes timestamped and `latest` tags to Docker Hub. `deploy-northflank.yml` then deploys that tag.
+- **Parity:** `cd parity && bun run typecheck && bun run test`. Starts an engine as a separate process on a temporary vault, and can stop it, kill it and audit what is left. The harness refuses settings that could reach a real vault, bot or network. `ENGINE_CMD` selects the engine.
+- **CI:** `test.yml` runs all suites plus `compileall` on every PR and push to `main`. `docker-publish.yml` builds `nas-engine/` and pushes timestamped and `latest` tags to Docker Hub. `deploy-northflank.yml` then deploys that tag.
 
 Automated tests don't certify live Telegram behavior or real Finder interoperability. `docs/SAFETY_FIXES.md` lists the manual acceptance checks still outstanding.
 
