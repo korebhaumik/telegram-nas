@@ -3,9 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "start": "bun --no-env-file main.ts",
+    "build": "bun compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig main.ts --outfile dist/telegram-nas",
     "test": "bun test",
-    "typecheck": "bun check",
-    "ci": "bun run typecheck && bun run test"
+    "typecheck": "bun check && bun check --aot main.ts",
+    "ci": "bun run typecheck && bun run test && bun run parity",
+    "parity": "bun parity.ts"
   },
   "devDependencies": {
     "@types/bun": "1.5.0"
