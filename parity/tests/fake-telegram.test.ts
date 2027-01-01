@@ -194,7 +194,7 @@ describe("the fake itself", () => {
     expect(await call(telegram, "getChat", { chat_id: -5 })).toMatchObject({ status: 400, description: "Bad Request: chat not found" });
     expect(await call(telegram, "getFile", { file_id: "nope" })).toMatchObject({ status: 400 });
     expect(await call(telegram, "deleteMessage", { chat_id: -1001, message_id: 7 })).toMatchObject({ status: 400 });
-    expect(await call(telegram, "getUpdates", {})).toMatchObject({ status: 404 });
+    expect(await call(telegram, "getNothing", {})).toMatchObject({ status: 404 });
   });
 
   test("uses queued faults in order, then recovers", async () => {

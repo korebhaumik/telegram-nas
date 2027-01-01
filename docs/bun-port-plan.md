@@ -184,6 +184,7 @@ Differences in the Bun engine that no client depends on:
 - WebDAV downloads carry the same `nosniff` and sandbox headers as API downloads.
 - Changes inside a folder no longer update the modification time of `/` itself.
 - Offline commands refuse unknown options instead of ignoring them.
+- The admin bot starts even if Telegram was unreachable when the engine did.
 
 Likely candidates, to decide when the tests reach them:
 

@@ -3,7 +3,7 @@
  *
  * Engine mock mode never makes a request, so it can't show what an engine does when Telegram
  * rate-limits, loses a reply or cuts a download. Point an engine here with `settings`.
- * Bot chat methods (getUpdates, sendMessage) are not implemented and answer 404.
+ * `receive` plays a person who writes to the bot; `chat` is what the bot answered.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -14,7 +14,7 @@ const UPLOAD_LIMIT = 50_000_000;
 const TOKEN = "123456:parity-fake-token";
 const CHANNEL = -1001;
 
-export type Method = "getMe" | "getChat" | "getChatMember" | "sendDocument" | "getFile" | "deleteMessage" | "pinChatMessage" | "download";
+export type Method = "getUpdates" | "getMe" | "getChat" | "getChatMember" | "sendDocument" | "getFile" | "deleteMessage" | "pinChatMessage" | "download";
 
 export type Fault =
   /** 429 asking the caller to wait. */
@@ -45,6 +45,12 @@ export interface Call {
   range?: string;
 }
 
+/** What the bot wrote. An edited message keeps its place. */
+export interface Sent {
+  id: number;
+  text: string;
+}
+
 /** One request that the fake keeps waiting, so a test can act at an exact step. */
 export interface Hold {
   /** Resolves once the request has arrived and waits. */
@@ -63,6 +69,11 @@ export class FakeTelegram implements AsyncDisposable {
   readonly calls: Call[] = [];
   /** What the channel holds now, by message ID. */
   readonly documents = new Map<number, Document>();
+  /** The bot's messages, in order. */
+  readonly chat: Sent[] = [];
+  private readonly updates: { update_id: number; message: object }[] = [];
+  /** Attachments that people sent to the bot. They are not in the storage channel. */
+  private readonly attachments: Document[] = [];
   private readonly faults = new Map<Method, Fault[]>();
   private readonly holds: { method: Method; when: "before" | "after"; skip: number; wait: () => Promise<void> }[] = [];
   private nextId = 1;
@@ -111,6 +122,19 @@ export class FakeTelegram implements AsyncDisposable {
     return this.calls.filter((call) => call.method === method);
   }
 
+  /** Someone writes to the bot. */
+  receive(from: number, message: object): void {
+    const id = this.nextId++;
+    this.updates.push({ update_id: 1000 + id, message: { message_id: id, chat: { id: from, type: "private" }, from: { id: from, is_bot: false }, ...message } });
+  }
+
+  /** Registers an attachment for `receive`, and returns how a message refers to it. */
+  attach(bytes: Uint8Array) {
+    const id = this.nextId++, fileId = `ATTACHMENT-${id}`;
+    this.attachments.push({ messageId: id, fileId, path: `documents/attachment_${id}`, bytes, pinned: false });
+    return { file_id: fileId, file_unique_id: `unique${id}`, file_size: bytes.length };
+  }
+
   /** Fills the channel with documents saved from an earlier run. New ones get higher message IDs. */
   load(documents: Iterable<Document>): void {
     for (const document of documents) {
@@ -149,10 +173,17 @@ export class FakeTelegram implements AsyncDisposable {
     const held = this.nextHold(method as Method);
     if (held?.when === "before") await held.wait();
     const fault = this.nextFault(method as Method);
+    if (method === "getUpdates") await this.nextUpdate(params, response);
     const result = this.run(method, params);
     if (held?.when === "after") await held.wait();
     if (fault?.kind === "dropReply") return void response.destroy();
     reply(response, 200, { ok: true, result });
+  }
+
+  /** Long polling: answers when there is something new, or when the time is up. */
+  private async nextUpdate({ offset = 0, timeout = 0 }: Record<string, unknown>, response: ServerResponse): Promise<void> {
+    const deadline = Date.now() + Number(timeout) * 1000;
+    while (Date.now() < deadline && !response.destroyed && !this.updates.some((update) => update.update_id >= Number(offset))) await Bun.sleep(20);
   }
 
   private run(method: string, params: Record<string, unknown>): unknown {
@@ -162,6 +193,18 @@ export class FakeTelegram implements AsyncDisposable {
       if (!document) throw new ApiError(400, "Bad Request: invalid file_id");
       if (document.bytes.length > DOWNLOAD_LIMIT) throw new ApiError(400, "Bad Request: file is too big");
       return { file_id: document.fileId, file_size: document.bytes.length, file_path: document.path };
+    }
+    if (method === "getUpdates") return this.updates.filter((update) => update.update_id >= Number(params.offset ?? 0));
+    if (method === "sendMessage") {
+      const sent = { id: this.nextId++, text: String(params.text) };
+      this.chat.push(sent);
+      return { message_id: sent.id, chat: { id: params.chat_id }, text: sent.text };
+    }
+    if (method === "editMessageText") {
+      const sent = this.chat.find((message) => message.id === params.message_id);
+      if (!sent) throw new ApiError(400, "Bad Request: message to edit not found");
+      sent.text = String(params.text);
+      return true;
     }
     if (!["getChat", "getChatMember", "sendDocument", "deleteMessage", "pinChatMessage"].includes(method)) throw new ApiError(404, "Not Found");
 
@@ -231,7 +274,7 @@ export class FakeTelegram implements AsyncDisposable {
   }
 
   private find(match: (document: Document) => boolean): Document | undefined {
-    return [...this.documents.values()].find(match);
+    return [...this.documents.values(), ...this.attachments].find(match);
   }
 }
 
