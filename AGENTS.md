@@ -5,7 +5,7 @@ For coding agents. Read `ARCHITECTURE.md` before changing the engine and `DESIGN
 ## Layout
 
 - `nas-engine/`: Python 3.10+ FastAPI engine. Storage logic lives in `core/`, HTTP routes in `api/`, and models in `database/`.
-- `engine/`: its replacement in TypeScript for Bun 1.5, built step by step after `docs/bun-port-plan.md`. It compiles to one executable. Production still runs `nas-engine/`.
+- `engine/`: its replacement in TypeScript for Bun 1.5, built step by step after `docs/bun-port-plan.md`. It compiles to one executable. Production has run it since January 1, 2027; `nas-engine/` stays as the way back until item 27 of that plan.
 - `frontend/`: Next.js 16 + React 19 dashboard, built with Bun. It has its own `frontend/AGENTS.md`: this Next.js version differs from your training data, so read `node_modules/next/dist/docs/` before using Next APIs.
 - `parity/`: black-box tests that run any engine as a separate process (Bun 1.5). They define what the Bun port in `docs/bun-port-plan.md` must match, so they never import engine code. `parity/golden/` holds vaults written by past versions: add to them, but never regenerate one to make a test pass.
 - `docs/`: safety checklist, port plan and research notes.
