@@ -12,6 +12,7 @@ import { Reader } from "./reads";
 import { Router } from "./router";
 import { addReadRoutes } from "./routes-read";
 import type { Settings } from "./settings";
+import { Dashboard } from "./static";
 import { Telegram, TelegramError } from "./telegram";
 import { Tree } from "./tree";
 import { WebDav } from "./webdav";
@@ -74,7 +75,7 @@ export class App {
 
   async listen(): Promise<void> {
     const { settings } = this.services;
-    const auth = new Auth(settings), api = new Router();
+    const auth = new Auth(settings), dashboard = new Dashboard(settings.homeDir), api = new Router();
     api.on("POST", "/api/auth/session", (exchange) => exchange.json(auth.session()));
     addReadRoutes(api, this.services);
 
@@ -93,7 +94,7 @@ export class App {
         return api.handle(exchange);
       }
       if (dav?.serves(exchange.path)) return dav.handle(exchange);
-      throw new VaultError("Not Found", 404);
+      if (!(await dashboard.serve(exchange))) throw new VaultError("Not Found", 404);
     });
   }
 
