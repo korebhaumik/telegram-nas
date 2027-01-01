@@ -1,4 +1,4 @@
-/** What the engine does once a minute: check Telegram, and drop abandoned uploads. */
+/** What the engine does once a minute: check Telegram, delete unused blobs, and drop abandoned uploads. */
 import { checkTelegram, type Services } from "./app";
 import { messageOf } from "./errors";
 import { log } from "./log";
@@ -43,6 +43,7 @@ export class Maintenance {
     const { services } = this;
     await checkTelegram(services);
     if (signal.aborted) return;
+    await services.cleanup.run(signal);
     await services.sessions.expire(services.settings.uploadSessionTtlMs);
   }
 }

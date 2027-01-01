@@ -1,6 +1,6 @@
 /** The Telegram Bot API, as far as storage needs it, and a stand-in on disk for mock mode. */
 import { mkdirSync, realpathSync } from "node:fs";
-import { open } from "node:fs/promises";
+import { open, rm } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { join, resolve, sep } from "node:path";
@@ -120,6 +120,19 @@ export class Telegram {
         if (!(error instanceof TelegramError) || error.endpoint !== "download" || signal?.aborted || attempt === ATTEMPTS - 1) throw error;
         await backoff(attempt);
       }
+    }
+  }
+
+  /** Removes a blob for good. False if Telegram refuses, as it may for old messages. */
+  async delete(fileId: string, messageId: number | null): Promise<boolean> {
+    if (this.mock) return rm(join(this.mockDir, `${fileId}.bin`), { force: true }).then(() => true);
+    if (!messageId) return false;
+    try {
+      await this.call("deleteMessage", { chat_id: this.settings.telegram.channelId, message_id: messageId });
+      return true;
+    } catch (error) {
+      log.warn(`Could not delete message ${messageId} from Telegram: ${error}`);
+      return false;
     }
   }
 

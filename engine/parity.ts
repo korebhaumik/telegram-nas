@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 const ENGINE = import.meta.dir, PARITY = join(ENGINE, "../parity");
 /** Which tests apply, as arguments for `bun test`. */
-const TESTS: string[][] = [["tests/api-tree.test.ts", "tests/api-content.test.ts", "tests/auth.test.ts", "tests/harness.test.ts"], ["tests/webdav.test.ts", "-t", "^(?!.*its source is purged)"], ["tests/golden.test.ts", "-t", "a vault stays shut with"]];
+const TESTS: string[][] = [["tests/api-tree.test.ts", "tests/api-content.test.ts", "tests/auth.test.ts", "tests/harness.test.ts", "tests/webdav.test.ts", "tests/fake-telegram.test.ts", "tests/crash.test.ts"], ["tests/golden.test.ts", "-t", "a vault stays shut with"]];
 
 async function run(cwd: string, command: string[], env: Record<string, string> = {}): Promise<void> {
   const code = await Bun.spawn(command, { cwd, env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "inherit"] }).exited;
