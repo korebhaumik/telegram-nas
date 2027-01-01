@@ -14,6 +14,7 @@ import { addReadRoutes } from "./routes-read";
 import type { Settings } from "./settings";
 import { Telegram, TelegramError } from "./telegram";
 import { Tree } from "./tree";
+import { WebDav } from "./webdav";
 
 export interface Services {
   settings: Settings;
@@ -77,6 +78,13 @@ export class App {
     api.on("POST", "/api/auth/session", (exchange) => exchange.json(auth.session()));
     addReadRoutes(api, this.services);
 
+    const { webdav } = settings;
+    const dav = webdav.enabled ? new WebDav(this.services, webdav.mount.replace(/\/+$/, "")) : null;
+    if (webdav.enabled && webdav.standalone) {
+      const standalone = new WebDav(this.services, "");
+      await this.serve("127.0.0.1", webdav.port, (exchange) => standalone.handle(exchange)).catch((error) => log.error(`Failed to start standalone WebDAV: ${messageOf(error)}`));
+    }
+
     await this.serve(settings.host, settings.port, async (exchange) => {
       const isApi = exchange.path === "/api" || exchange.path.startsWith("/api/");
       if (applyCors(exchange, settings, auth)) return;
@@ -84,6 +92,7 @@ export class App {
         if (exchange.method !== "OPTIONS") auth.require(exchange);
         return api.handle(exchange);
       }
+      if (dav?.serves(exchange.path)) return dav.handle(exchange);
       throw new VaultError("Not Found", 404);
     });
   }

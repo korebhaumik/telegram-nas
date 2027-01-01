@@ -180,6 +180,8 @@ Differences in the Bun engine that no client depends on:
 
 - Validation errors keep the status 422 and name the field at fault, but word the message differently.
 - There are no `/docs` and `/openapi.json` pages.
+- WebDAV errors are JSON, like those of the API. Digest nonces expire after a while, which clients renew by themselves.
+- WebDAV downloads carry the same `nosniff` and sandbox headers as API downloads.
 
 Likely candidates, to decide when the tests reach them:
 
@@ -189,5 +191,5 @@ Likely candidates, to decide when the tests reach them:
 
 | Decision | Suggested default | Needed by |
 | --- | --- | --- |
-| Can WebDAV ever drop Digest login? | No, keep both unless you only connect over HTTPS | Item 14 |
+| Can WebDAV ever drop Digest login? | Kept both | Done |
 | Write a form parser or add a dependency? | Add one small, established streaming parser | Item 17 |
