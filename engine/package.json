@@ -1,0 +1,13 @@
+{
+  "name": "telegram-nas-engine",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "bun check",
+    "ci": "bun run typecheck && bun run test"
+  },
+  "devDependencies": {
+    "@types/bun": "1.5.0"
+  }
+}
