@@ -182,6 +182,7 @@ Differences in the Bun engine that no client depends on:
 - There are no `/docs` and `/openapi.json` pages.
 - WebDAV errors are JSON, like those of the API. Digest nonces expire after a while, which clients renew by themselves.
 - WebDAV downloads carry the same `nosniff` and sandbox headers as API downloads.
+- Changes inside a folder no longer update the modification time of `/` itself.
 
 Likely candidates, to decide when the tests reach them:
 
