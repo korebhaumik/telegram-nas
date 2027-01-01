@@ -194,4 +194,4 @@ Likely candidates, to decide when the tests reach them:
 | Decision | Suggested default | Needed by |
 | --- | --- | --- |
 | Can WebDAV ever drop Digest login? | Kept both | Done |
-| Write a form parser or add a dependency? | Add one small, established streaming parser | Item 17 |
+| Write a form parser or add a dependency? | Added `busboy`, a streaming parser without native code | Done |
