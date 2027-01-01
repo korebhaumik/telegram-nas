@@ -123,6 +123,24 @@ export class Telegram {
     }
   }
 
+  /** A file that somebody sent to the bot. Goes on where it was if the connection drops. */
+  async *attachment(fileId: string, limit: number, signal?: AbortSignal): AsyncGenerator<Bytes> {
+    const { file_size: size } = await this.call("getFile", { file_id: fileId }, signal);
+    if (!Number.isSafeInteger(size)) throw new TelegramError("getFile", null, "Telegram did not report the size of the attachment");
+    if (size > limit) throw new TelegramError("getFile", null, "Attachment exceeds the download limit");
+    for (let at = 0, attempt = 0; at < size; ) {
+      try {
+        for await (const piece of this.stream(fileId, at, size - 1, signal)) {
+          at += piece.length;
+          yield piece;
+        }
+      } catch (error) {
+        if (!(error instanceof TelegramError) || signal?.aborted || ++attempt === ATTEMPTS) throw error;
+        await backoff(attempt);
+      }
+    }
+  }
+
   /** Removes a blob for good. False if Telegram refuses, as it may for old messages. */
   async delete(fileId: string, messageId: number | null): Promise<boolean> {
     if (this.mock) return rm(join(this.mockDir, `${fileId}.bin`), { force: true }).then(() => true);

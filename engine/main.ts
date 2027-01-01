@@ -1,4 +1,5 @@
 /** The Telegram NAS engine. Without arguments it serves; offline commands need the server to be stopped. */
+import { Bot } from "./bot";
 import { runCommand } from "./commands";
 import { App, checkTelegram, createServices } from "./app";
 import { VaultFile } from "./db";
@@ -17,18 +18,20 @@ async function serve(): Promise<void> {
   const services = createServices(settings, file.initialize());
   services.uploads.recover();
   const app = new App(services), maintenance = new Maintenance(services);
+  const bot = settings.telegram.botEnabled ? new Bot(services) : null;
   const stopped = new Promise<void>((resolve) => {
     for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => resolve());
   });
   await checkTelegram(services);
   await app.listen();
   maintenance.start();
+  bot?.start();
   log.info(`Ready at http://${settings.host}:${settings.port} (Telegram available: ${services.state.online})`);
 
   await stopped;
   log.info("Shutting down");
   await app.close();
-  await maintenance.stop();
+  await Promise.all([maintenance.stop(), bot?.stop()]);
   file.close();
   lock.release();
 }
