@@ -1,4 +1,5 @@
-/** The Telegram NAS engine. */
+/** The Telegram NAS engine. Without arguments it serves; offline commands need the server to be stopped. */
+import { runCommand } from "./commands";
 import { App, checkTelegram, createServices } from "./app";
 import { VaultFile } from "./db";
 import { messageOf, StartupError } from "./errors";
@@ -33,7 +34,7 @@ async function serve(): Promise<void> {
 }
 
 async function main(args: string[]): Promise<number> {
-  if (args.length) throw new StartupError("This engine has no commands yet");
+  if (args.length) return runCommand(args);
   await serve();
   return 0;
 }
