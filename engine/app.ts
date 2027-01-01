@@ -4,6 +4,7 @@ import { ProxyTrust } from "./addresses";
 import { applyCors, Auth } from "./auth";
 import { Cache } from "./cache";
 import { Changes } from "./changes";
+import { Cleanup } from "./cleanup";
 import type { VaultKeys } from "./crypto";
 import type { Store, Vault } from "./db";
 import { messageOf, VaultError } from "./errors";
@@ -29,6 +30,7 @@ export interface Services {
   changes: Changes;
   uploads: Uploads;
   sessions: Sessions;
+  cleanup: Cleanup;
   telegram: Telegram;
   cache: Cache;
   reader: Reader;
@@ -41,7 +43,7 @@ export function createServices(settings: Settings, { store, keys }: Vault): Serv
   const uploads = new Uploads(store, changes, keys, telegram, cache, settings.chunkBytes, settings.maxConcurrentUploads);
   return {
     settings, store, keys, tree: changes, changes, telegram, cache, uploads, reader: new Reader(store, changes, keys, telegram, cache),
-    sessions: new Sessions(settings.vaultDir, uploads, settings.uploadPartMaxBytes), state: { online: false, maintenanceError: null },
+    sessions: new Sessions(settings.vaultDir, uploads, settings.uploadPartMaxBytes), cleanup: new Cleanup(store, telegram, cache), state: { online: false, maintenanceError: null },
   };
 }
 
