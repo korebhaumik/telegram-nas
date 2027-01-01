@@ -1,4 +1,4 @@
-/** What the parity tests can't force from outside. */
+/** What the contract tests can't force from outside. */
 import { afterEach, describe, expect, test } from "bun:test";
 import type { Upload } from "../telegram";
 import { source } from "./source";

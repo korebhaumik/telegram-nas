@@ -18,9 +18,9 @@ jobs:
         with:
           bun-version: '1.5.0'
       - run: bun install --frozen-lockfile
-        working-directory: parity
+        working-directory: contract-tests
       - run: bun run typecheck
-        working-directory: parity
+        working-directory: contract-tests
       - run: bun install --frozen-lockfile
         working-directory: engine
       - run: bun run ci

@@ -94,7 +94,7 @@ Each numbered item is one PR. Each stage has a gate, and work stops if the gate 
 
 Worth merging even if the port is dropped: it also covers the Python engine.
 
-The suite lives in `parity/`, is written with `bun test`, and only talks to an engine as a separate process. `ENGINE_CMD` chooses which engine to start, each run using a temporary vault and a random port. It never imports engine code.
+The suite lives in `contract-tests/` (called `parity/` during the port), is written with `bun test`, and only talks to an engine as a separate process. `ENGINE_CMD` chooses which engine to start, each run using a temporary vault and a random port. It never imports engine code.
 
 1. **Harness and CI job.** Start and stop an engine, force-kill it, and refuse to run unless the vault is temporary and the settings are fake.
 2. **Fake Telegram server.** A small HTTP server used through `TELEGRAM_API_BASE_URL`. It can rate-limit, drop a reply after accepting a file, cut a download short or refuse a delete. Mock mode can't simulate these. A custom URL also switches off the engine's hosted-API rules, so those keep separate tests.

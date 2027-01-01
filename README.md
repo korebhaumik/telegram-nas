@@ -66,7 +66,7 @@ docker run -d --name telegram-nas -p 8080:8080 --env-file engine/.env -v telegra
 ## Tests
 
 ```sh
-cd parity && bun install && cd ../engine && bun run ci
+cd contract-tests && bun install && cd ../engine && bun run ci
 cd frontend && bun run test && bun run typecheck && bun run lint
 ```
 

@@ -1,5 +1,5 @@
 {
-  "name": "telegram-nas-parity",
+  "name": "telegram-nas-contract-tests",
   "private": true,
   "type": "module",
   "scripts": {
