@@ -93,12 +93,20 @@ export function assertThrowaway(root: string, settings: Settings): void {
   }
 }
 
+let nextPort = 20_000 + Math.floor(Math.random() * 10_000);
+
+/**
+ * Never the same port twice in a row, and never one that the system hands out by itself (32768 and up). An
+ * outgoing connection or another engine could take such a port before the engine listens, and then answer for it.
+ */
 async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((ready, fail) => probe.once("error", fail).listen(0, "127.0.0.1", ready));
-  const { port } = probe.address() as { port: number };
-  await new Promise((closed) => probe.close(closed));
-  return port;
+  for (;;) {
+    const port = (nextPort = nextPort >= 30_000 ? 20_000 : nextPort + 1), probe = createServer();
+    const free = await new Promise<boolean>((done) => probe.once("error", () => done(false)).listen(port, "127.0.0.1", () => done(true)));
+    if (!free) continue;
+    await new Promise((closed) => probe.close(closed));
+    return port;
+  }
 }
 
 // Engines are detached, so an interrupted test run must take them down itself. `bun test`
