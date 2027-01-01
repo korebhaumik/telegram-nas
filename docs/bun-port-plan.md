@@ -175,6 +175,7 @@ Python bugs that Bun must not copy. The parity suite requires the right behaviou
 - Deleting a folder over WebDAV also deletes a locked file inside it.
 - Locking a name that does not exist yet answers 500, but still blocks the name.
 - Deleting a system file such as `.DS_Store` over WebDAV answers 500.
+- A synced folder that is missing, for example on an unmounted disk, counts as empty, so the vault copies go to the trash.
 
 Differences in the Bun engine that no client depends on:
 
@@ -185,6 +186,7 @@ Differences in the Bun engine that no client depends on:
 - Changes inside a folder no longer update the modification time of `/` itself.
 - Offline commands refuse unknown options instead of ignoring them.
 - The admin bot starts even if Telegram was unreachable when the engine did.
+- The folder watcher reads a file again only when its size or time has changed.
 
 Likely candidates, to decide when the tests reach them:
 
