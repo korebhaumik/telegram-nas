@@ -1,8 +1,13 @@
 name: Deploy to Northflank CD
 
+# The repository variable NORTHFLANK_ENGINE decides which engine new builds deploy:
+#   python (or not set)  the Python engine
+#   bun                  the AOT build of the Bun engine
+#   bun-jit              the regular build, when only AOT misbehaves
+# Any other value deploys nothing. A manual run deploys exactly the tag it is given.
 on:
   workflow_run:
-    workflows: ["Build and Push Telegram-NAS Engine"]
+    workflows: ["Build and Push Telegram-NAS Engine", "Build and Push Bun Engine"]
     types:
       - completed
     branches:
@@ -10,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       image_tag:
-        description: "Docker image tag to deploy (e.g. 'latest' or '2026-09-13-22-00')"
+        description: "Docker image tag to deploy ('latest' is the newest Python engine; others look like '2026-09-13-22-00', 'bun-2027-02-01-10-00' or 'bun-2027-02-01-10-00-jit')"
         required: false
         default: "latest"
 
@@ -28,7 +33,11 @@ jobs:
       ${{ github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event != 'pull_request' &&
-      github.event.workflow_run.head_repository.full_name == github.repository) }}
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      ((github.event.workflow_run.name == 'Build and Push Telegram-NAS Engine' &&
+      (vars.NORTHFLANK_ENGINE == '' || vars.NORTHFLANK_ENGINE == 'python')) ||
+      (github.event.workflow_run.name == 'Build and Push Bun Engine' &&
+      (vars.NORTHFLANK_ENGINE == 'bun' || vars.NORTHFLANK_ENGINE == 'bun-jit')))) }}
 
     steps:
       - name: Download Build Tag Artifact
@@ -41,11 +50,15 @@ jobs:
 
       - name: Resolve Docker Image Tag
         id: image
+        env:
+          INPUT_TAG: ${{ github.event.inputs.image_tag }}
+          ENGINE: ${{ vars.NORTHFLANK_ENGINE }}
         run: |
           if [ -f "docker-tag.txt" ]; then
             TAG=$(cat docker-tag.txt | tr -d '[:space:]')
-          elif [ -n "${{ github.event.inputs.image_tag }}" ]; then
-            TAG="${{ github.event.inputs.image_tag }}"
+            if [ "$ENGINE" = "bun-jit" ]; then TAG="$TAG-jit"; fi
+          elif [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
           else
             TAG="latest"
           fi

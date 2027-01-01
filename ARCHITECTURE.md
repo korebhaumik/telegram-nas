@@ -176,7 +176,7 @@ Visual design is described in `DESIGN.md`.
 
 - **Backend:** `cd nas-engine && uv run pytest -q`. Tests use temporary SQLite vaults with foreign keys and `TELEGRAM_MOCK_MODE`, and never read the real `.env`. They cover overwrite and cancel races, leases, cleanup, segment tampering, ranges, auth scopes and origins, migrations, WAL, backups and restore.
 - **Frontend:** `cd frontend && bun run test && bun run typecheck && bun run lint && bun run build:export`. Tests use Bun with jsdom.
-- **CI:** `test.yml` runs both suites plus `compileall` on every PR and push to `main`. `docker-publish.yml` builds `nas-engine/` and pushes timestamped and `latest` tags to Docker Hub. `deploy-northflank.yml` then deploys that tag.
+- **CI:** `test.yml` runs both suites plus `compileall` on every PR and push to `main`. `docker-publish.yml` builds `nas-engine/` and pushes timestamped and `latest` tags to Docker Hub. `docker-publish-bun.yml` does the same for `engine/`, once that exists: `bun-<time>` is the AOT build and `bun-<time>-jit` the regular one. `deploy-northflank.yml` then deploys the engine named by the repository variable `NORTHFLANK_ENGINE`: `python` (the default), `bun` or `bun-jit`.
 
 Automated tests don't certify live Telegram behavior or real Finder interoperability. `docs/SAFETY_FIXES.md` lists the manual acceptance checks still outstanding.
 

@@ -149,14 +149,14 @@ This build contains no upload, cleanup, backup or bot code, so it cannot delete 
 
 ### Stage 6: switch over
 
-24. **Docker images and deploy workflow.** Build both versions and publish them under separate tags at first, so the automatic deploy keeps shipping Python.
+24. **Docker images and deploy workflow.** Prepared early: `engine/Dockerfile` and `docker-publish-bun.yml` build both versions under separate tags, and skip the build until `engine/main.ts` exists. What is left is to check both images with the real engine. The automatic deploy keeps shipping Python until the repository variable `NORTHFLANK_ENGINE` says otherwise.
 25. **Rehearse the fallback.** On a fake vault, switch AOT to regular Bun to Python and back, with uploads in between and `audit --remote` after each switch. Compare memory, startup and sustained downloads of both builds on Linux amd64.
 26. **Switch production**, following the steps below.
 27. **Remove Python** after 30 days without a rollback. Schema changes are allowed again from here.
 
-**Switching:** stop Python, back up as described in `ARCHITECTURE.md` ("Upgrading an existing vault"), run `audit`, start Bun, run `audit` again, then test one upload, one download and one Finder copy.
+**Switching:** set `NORTHFLANK_ENGINE` to `bun`, so that later builds of Python no longer deploy. Check that the Northflank service does not override the start command with `python main.py`. Then stop Python, back up as described in `ARCHITECTURE.md` ("Upgrading an existing vault"), run `audit`, start Bun, run `audit` again, then test one upload, one download and one Finder copy.
 
-**Falling back:** if only AOT misbehaves, deploy the `-jit` tag. If both do, stop Bun and start the previous Python image on the same volume. Do not restore the old database: that would lose newer uploads. Practise this on a fake vault first.
+**Falling back:** if only AOT misbehaves, deploy the `-jit` tag by hand and set `NORTHFLANK_ENGINE` to `bun-jit`. If both do, set it to `python`, stop Bun and start the previous Python image on the same volume. Do not restore the old database: that would lose newer uploads. Practise this on a fake vault first.
 
 ## When to stop
 
