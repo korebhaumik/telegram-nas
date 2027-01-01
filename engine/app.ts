@@ -2,11 +2,13 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { ProxyTrust } from "./addresses";
 import { applyCors, Auth } from "./auth";
+import { Cache } from "./cache";
 import type { VaultKeys } from "./crypto";
 import type { Store, Vault } from "./db";
 import { messageOf, VaultError } from "./errors";
 import { Exchange, InvalidRequest } from "./http";
 import { log } from "./log";
+import { Reader } from "./reads";
 import { Router } from "./router";
 import { addReadRoutes } from "./routes-read";
 import type { Settings } from "./settings";
@@ -19,13 +21,17 @@ export interface Services {
   keys: VaultKeys;
   tree: Tree;
   telegram: Telegram;
+  cache: Cache;
+  reader: Reader;
   state: { online: boolean; maintenanceError: string | null };
 }
 
 export function createServices(settings: Settings, { store, keys }: Vault): Services {
   const tree = new Tree(store), telegram = new Telegram(settings);
+  const cache = new Cache(settings.cacheDir, settings.cacheMaxBytes, settings.telegram.hosted);
   return {
-    settings, store, keys, tree, telegram, state: { online: false, maintenanceError: null },
+    settings, store, keys, tree, telegram, cache, reader: new Reader(store, tree, keys, telegram, cache),
+    state: { online: false, maintenanceError: null },
   };
 }
 
