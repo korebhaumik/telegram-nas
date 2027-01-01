@@ -1,4 +1,5 @@
-/** What the engine does once a minute: check Telegram, delete unused blobs, and drop abandoned uploads. */
+/** What the engine does once a minute: check Telegram, delete unused blobs, drop abandoned uploads, and back up when it is time. */
+import { createBackup } from "./backup";
 import { checkTelegram, type Services } from "./app";
 import { messageOf } from "./errors";
 import { log } from "./log";
@@ -8,8 +9,16 @@ const EVERY_MS = 60_000;
 export class Maintenance {
   private readonly stopping = new AbortController();
   private loop: Promise<void> = Promise.resolve();
+  private nextBackup: number;
 
-  constructor(private readonly services: Services) {}
+  constructor(private readonly services: Services) {
+    this.nextBackup = this.afterInterval();
+  }
+
+  private afterInterval(): number {
+    const hours = this.services.settings.backupIntervalHours;
+    return hours > 0 ? performance.now() + hours * 3_600_000 : Infinity;
+  }
 
   start(): void {
     this.loop = this.run();
@@ -45,5 +54,8 @@ export class Maintenance {
     if (signal.aborted) return;
     await services.cleanup.run(signal);
     await services.sessions.expire(services.settings.uploadSessionTtlMs);
+    if (performance.now() < this.nextBackup || signal.aborted) return;
+    this.nextBackup = this.afterInterval();
+    await createBackup(services);
   }
 }
