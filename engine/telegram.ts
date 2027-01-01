@@ -154,6 +154,10 @@ export class Telegram {
     }
   }
 
+  async pin(messageId: number): Promise<void> {
+    if (!this.mock) await this.call("pinChatMessage", { chat_id: this.settings.telegram.channelId, message_id: messageId, disable_notification: true });
+  }
+
   /** Checks the token, and that the bot may store files in the channel. */
   async verify(): Promise<void> {
     if (this.mock) return;

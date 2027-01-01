@@ -2,8 +2,9 @@
 import { join } from "node:path";
 
 const ENGINE = import.meta.dir, PARITY = join(ENGINE, "../parity");
+const PYTHON = [process.env.PYTHON ?? "python", join(ENGINE, "../nas-engine/main.py")];
 /** Which tests apply, as arguments for `bun test`. */
-const TESTS: string[][] = [["tests/api-tree.test.ts", "tests/api-content.test.ts", "tests/auth.test.ts", "tests/harness.test.ts", "tests/webdav.test.ts", "tests/fake-telegram.test.ts", "tests/crash.test.ts", "tests/bot.test.ts", "tests/watcher.test.ts"], ["tests/golden.test.ts", "-t", "a vault stays shut with"]];
+const TESTS: string[][] = [["tests"]];
 
 async function run(cwd: string, command: string[], env: Record<string, string> = {}): Promise<void> {
   const code = await Bun.spawn(command, { cwd, env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "inherit"] }).exited;
@@ -13,6 +14,6 @@ async function run(cwd: string, command: string[], env: Record<string, string> =
 for (const flags of [[], ["--no-aot"]]) {
   const binary = join(ENGINE, "dist", flags.length ? "telegram-nas-jit" : "telegram-nas");
   await run(ENGINE, ["bun", "compile", ...flags, "--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig", "main.ts", "--outfile", binary]);
-  const env = { ENGINE_CMD: JSON.stringify([binary]) };
+  const env = { ENGINE_CMD: JSON.stringify([binary]), OTHER_ENGINE_CMD: JSON.stringify(PYTHON) };
   for (const tests of TESTS) await run(PARITY, ["bun", "test", "--max-concurrency", "4", ...tests], env);
 }

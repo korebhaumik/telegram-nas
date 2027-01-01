@@ -148,6 +148,15 @@ describe("a vault stays shut", () => {
     expect(telegram.callsTo("deleteMessage")).toEqual([]);
   }, 60_000);
 
+  test.concurrent("against a backup from another channel", async () => {
+    const name = "segments-aes-256", vault = golden(name);
+    await using telegram = await FakeTelegram.start();
+    await using engine = new Engine({ ...telegram.settings, ...vault.settings, TELEGRAM_CHANNEL_ID: "-1002" });
+    const backup = join(engine.root, "backup.enc");
+    copyFileSync(join(GOLDEN, name, "documents", `${vault.backup}.bin`), backup);
+    for (const flags of [[], ["--replace"]]) expect((await engine.cli("restore", backup, ...flags)).code).not.toBe(0);
+  }, 60_000);
+
   test.concurrent("against a backup with the wrong password or a changed byte", async () => {
     const name = "segments-aes-256", vault = golden(name);
     await using telegram = await FakeTelegram.start();

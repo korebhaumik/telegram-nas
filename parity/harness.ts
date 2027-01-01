@@ -118,6 +118,8 @@ export interface Finding {
 export class Engine implements AsyncDisposable {
   readonly root = realpathSync(mkdtempSync(join(tmpdir(), "telegram-nas-parity-")));
   url = "";
+  /** May be changed while the engine is stopped, to hand the vault to another one. */
+  command = engineCommand();
   private child: Child | null = null;
   private output = "";
 
@@ -213,7 +215,7 @@ export class Engine implements AsyncDisposable {
     }
     // Its own process group, so a wrapper such as `uv run` can't leave the real engine behind.
     // The sandbox as working directory keeps Bun engines from loading a repository .env.
-    const child = Bun.spawn([...engineCommand(), ...args], {
+    const child = Bun.spawn([...this.command, ...args], {
       cwd: this.root, env, detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe",
     });
     if (record) for (const stream of [child.stdout, child.stderr]) void this.record(stream);
