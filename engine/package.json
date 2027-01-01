@@ -11,6 +11,10 @@
     "parity": "bun parity.ts"
   },
   "devDependencies": {
-    "@types/bun": "1.5.0"
+    "@types/bun": "1.5.0",
+    "@types/busboy": "1.5.5"
+  },
+  "dependencies": {
+    "busboy": "1.6.0"
   }
 }

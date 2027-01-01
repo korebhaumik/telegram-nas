@@ -1,4 +1,4 @@
-/** What the engine does once a minute: check Telegram. */
+/** What the engine does once a minute: check Telegram, and drop abandoned uploads. */
 import { checkTelegram, type Services } from "./app";
 import { messageOf } from "./errors";
 import { log } from "./log";
@@ -24,7 +24,7 @@ export class Maintenance {
     const { signal } = this.stopping, { state } = this.services;
     while (!signal.aborted) {
       try {
-        await checkTelegram(this.services);
+        await this.pass(signal);
         state.maintenanceError = null;
       } catch (error) {
         if (signal.aborted) return;
@@ -37,5 +37,12 @@ export class Maintenance {
       await next.promise;
       clearTimeout(timer);
     }
+  }
+
+  private async pass(signal: AbortSignal): Promise<void> {
+    const { services } = this;
+    await checkTelegram(services);
+    if (signal.aborted) return;
+    await services.sessions.expire(services.settings.uploadSessionTtlMs);
   }
 }

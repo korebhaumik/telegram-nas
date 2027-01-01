@@ -12,7 +12,8 @@ import { log } from "./log";
 import { Reader } from "./reads";
 import { Router } from "./router";
 import { addReadRoutes } from "./routes-read";
-import { addTreeRoutes } from "./routes-write";
+import { addTreeRoutes, addUploadRoutes } from "./routes-write";
+import { Sessions } from "./sessions";
 import type { Settings } from "./settings";
 import { Dashboard } from "./static";
 import { Telegram, TelegramError } from "./telegram";
@@ -26,6 +27,7 @@ export interface Services {
   tree: Changes;
   changes: Changes;
   uploads: Uploads;
+  sessions: Sessions;
   telegram: Telegram;
   cache: Cache;
   reader: Reader;
@@ -38,7 +40,7 @@ export function createServices(settings: Settings, { store, keys }: Vault): Serv
   const uploads = new Uploads(store, changes, keys, telegram, cache, settings.chunkBytes, settings.maxConcurrentUploads);
   return {
     settings, store, keys, tree: changes, changes, telegram, cache, uploads, reader: new Reader(store, changes, keys, telegram, cache),
-    state: { online: false, maintenanceError: null },
+    sessions: new Sessions(settings.vaultDir, uploads, settings.uploadPartMaxBytes), state: { online: false, maintenanceError: null },
   };
 }
 
@@ -84,6 +86,7 @@ export class App {
     api.on("POST", "/api/auth/session", (exchange) => exchange.json(auth.session()));
     addReadRoutes(api, this.services);
     addTreeRoutes(api, this.services);
+    addUploadRoutes(api, this.services);
 
     const { webdav } = settings;
     const dav = webdav.enabled ? new WebDav(this.services, webdav.mount.replace(/\/+$/, "")) : null;

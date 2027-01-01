@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { connect } from "node:net";
 import { Client } from "../client";
 import { Engine } from "../harness";
+import { fixedInPort } from "../known-bugs";
 
 let engine: Engine, api: Client;
 beforeAll(async () => {
@@ -189,9 +190,10 @@ describe("download", () => {
     for (const bad of ["x", "-1", "", "1".repeat(21)]) expect(await api.request("GET", `/api/files/download/${node.id}?revision=${bad}`)).toEqual(error(400, "Invalid revision"));
   });
 
+  const disposition = async (id: number, route: string, query = "") => (await get(`${id}${query}`, {}, route)).headers.get("content-disposition")!.split(";")[0];
+
   test("shows safe types inline on request, but never active documents", async () => {
     const path = await folder();
-    const disposition = async (id: number, route: string, query = "") => (await get(`${id}${query}`, {}, route)).headers.get("content-disposition")!.split(";")[0];
     const image = await api.publish(path, "a.png", "x", "image/png");
     expect([await disposition(image.id, "download"), await disposition(image.id, "download", "?inline=true"), await disposition(image.id, "stream")]).toEqual(["attachment", "inline", "inline"]);
     for (const type of ["text/html", "image/svg+xml", "application/xhtml+xml"]) {
@@ -201,8 +203,14 @@ describe("download", () => {
   });
 
   // The Python engine compares the type exactly, so "text/html;charset=utf-8" is shown inline.
-  // The CSP sandbox header still applies. Turn this into a test when the engine is fixed.
-  test.todo("never shows active documents inline when their type has parameters");
+  // The CSP sandbox header still applies.
+  fixedInPort("never shows active documents inline when their type has parameters", async () => {
+    const path = await folder();
+    for (const type of ["text/html;charset=utf-8", "Text/HTML ; charset=utf-8", "image/svg+xml;x=y"]) {
+      const node = await api.publish(path, `${crypto.randomUUID()}.bin`, "x", type);
+      expect([type, await disposition(node.id, "stream")]).toEqual([type, "attachment"]);
+    }
+  });
 
   test("encodes awkward file names", async () => {
     const node = await api.publish(await folder(), "é\"q' (1).txt", "x");
