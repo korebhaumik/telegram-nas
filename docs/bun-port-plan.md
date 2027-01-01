@@ -81,6 +81,7 @@ Each of these needs a parity test before the code that touches it is ported.
 | Names | Python counts code points and JavaScript counts UTF-16 units, so the 1,024-character path limit differs for emoji. The engine does not normalize Unicode; the spike does, and that must not carry over. |
 | Settings | Lists are JSON, and `NAS_ENV_FILE` picks the file. AOT builds do not load `.env` themselves. `CORS_ORIGIN_REGEX` uses Python syntax and must match the whole origin. |
 | Cancellation | Python relies on `finally` and `asyncio.shield` to release leases and abort jobs. JavaScript promises are not cancelled, so every path needs an explicit abort signal and cleanup. |
+| Cut-off uploads | **Do not copy Python here.** Over WebDAV it publishes a partial upload over the old file, then deletes the original from Telegram. Bun must publish only after the whole body has arrived (`request.complete` in `node:http`), and abort otherwise. |
 | Transactions | `bun:sqlite` is synchronous. Keep each write in one `BEGIN IMMEDIATE` transaction with **no `await` inside**. Telegram calls happen outside it, and cleanup rechecks references just before each delete. |
 | Proxy addresses | Uvicorn implements `FORWARDED_ALLOW_IPS` today. The login limiter depends on it, so Bun must do the same. |
 | WebDAV login | WsgiDAV accepts Basic and Digest, and offers Digest by default, so Finder probably uses it today. The spike only handles Basic, so Bun needs Digest added. |
@@ -133,7 +134,7 @@ This build contains no upload, cleanup, backup or bot code, so it cannot delete 
 15. **Tree changes**: create, rename, move, trash, restore and copy.
 16. **Upload pipeline**, streaming 1 MiB at a time: stage, send, publish, abort and crash recovery.
 17. **Upload routes**: resumable sessions, plus small-file uploads through a streaming form parser.
-18. **WebDAV writes and locks.**
+18. **WebDAV writes and locks.** Must pass the cut-off upload test, which is mandatory for every engine except Python.
 19. **Remote cleanup.** Kept separate because it is the only code that permanently deletes stored data.
 20. **Admin bot.**
 21. **Folder watcher.**
@@ -168,7 +169,14 @@ Stopping after stage 1 still leaves a better-tested Python engine. Before stage 
 
 ## Accepted differences
 
-None yet. Likely candidates, to decide when the tests reach them:
+Python bugs that Bun must not copy. The parity suite requires the right behaviour from every engine except Python:
+
+- A WebDAV upload that is cut off replaces the old file with the partial one.
+- Deleting a folder over WebDAV also deletes a locked file inside it.
+- Locking a name that does not exist yet answers 500, but still blocks the name.
+- Deleting a system file such as `.DS_Store` over WebDAV answers 500.
+
+Likely candidates, to decide when the tests reach them:
 
 - The automatic `/docs` and `/openapi.json` pages from FastAPI disappear.
 - Exact wording of validation errors, as long as the status code and the `detail` field remain.
