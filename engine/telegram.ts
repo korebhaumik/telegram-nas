@@ -1,6 +1,8 @@
 /** The Telegram Bot API, as far as storage needs it, and a stand-in on disk for mock mode. */
 import { mkdirSync, realpathSync } from "node:fs";
 import { open } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { join, resolve, sep } from "node:path";
 import type { Bytes } from "./crypto";
 import { VaultError } from "./errors";
@@ -23,12 +25,18 @@ export class TelegramError extends Error {
   }
 }
 
+/** A body that can be produced again, because a rate-limited upload has to be resent. */
+export interface Upload {
+  size: number;
+  read: () => AsyncIterable<Bytes>;
+}
+
 interface Answer {
   status: number;
   body: any;
 }
 
-const UNREACHABLE = "Network error: Telegram could not be reached";
+const failures = { unreachable: "Network error: Telegram could not be reached", uncertain: "Upload delivery uncertain after a network interruption; original file was not replaced" };
 const backoff = (attempt: number) => Bun.sleep(1000 * 2 ** attempt);
 
 export class Telegram {
@@ -49,6 +57,18 @@ export class Telegram {
   }
 
   // --- Storage -----------------------------------------------------------
+
+  /** Stores one sealed blob. Once Telegram may have accepted it, it is never sent again. */
+  async send(upload: Upload, name: string, caption: string): Promise<{ fileId: string; messageId: number }> {
+    if (this.mock) {
+      const fileId = `mock_${crypto.randomUUID().replaceAll("-", "")}`;
+      await using file = await open(join(this.mockDir, `${fileId}.bin`), "wx");
+      for await (const piece of upload.read()) await file.writeFile(piece);
+      return { fileId, messageId: 1001 };
+    }
+    const result = await this.request("sendDocument", () => this.post(upload, name, caption));
+    return { fileId: result.document.file_id, messageId: result.message_id };
+  }
 
   /** Bytes start..end of a blob. Throws a TelegramError if fewer arrive, so the caller can resume. */
   async *stream(fileId: string, start: number, end: number, signal?: AbortSignal): AsyncGenerator<Bytes> {
@@ -140,13 +160,16 @@ export class Telegram {
   // --- Requests ----------------------------------------------------------
 
   private async request(endpoint: string, attemptOnce: () => Promise<Answer>, signal?: AbortSignal): Promise<any> {
+    const sending = endpoint === "sendDocument";
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
       let answer: Answer;
       try {
         answer = await attemptOnce();
-      } catch {
+      } catch (error) {
         signal?.throwIfAborted();
-        if (attempt === ATTEMPTS - 1) throw new TelegramError(endpoint, null, UNREACHABLE);
+        if (error instanceof SourceError) throw error.cause;
+        if (sending && !(error instanceof ConnectError)) throw new TelegramError(endpoint, null, failures.uncertain);
+        if (attempt === ATTEMPTS - 1) throw new TelegramError(endpoint, null, failures.unreachable);
         await backoff(attempt);
         continue;
       }
@@ -157,7 +180,7 @@ export class Telegram {
         await Bun.sleep(seconds * 1000);
         continue;
       }
-      if (status >= 500 && attempt < ATTEMPTS - 1) {
+      if (status >= 500 && !sending && attempt < ATTEMPTS - 1) {
         await backoff(attempt);
         continue;
       }
@@ -168,6 +191,71 @@ export class Telegram {
       throw new TelegramError(endpoint, code, description, permission ? "permission" : "other");
     }
     throw new TelegramError(endpoint, 429, "Max retries exceeded due to Telegram rate limiting", "rateLimit");
+  }
+
+  /**
+   * One multipart upload, sent as it is read. It has its own connection: on a reused one that Telegram has just
+   * closed, nobody could tell whether the blob arrived.
+   */
+  private post(upload: Upload, name: string, caption: string): Promise<Answer> {
+    const boundary = `nas${crypto.randomUUID().replaceAll("-", "")}`;
+    const field = (key: string, value: string) => `--${boundary}\r\nContent-Disposition: form-data; name="${key}"\r\n\r\n${value}\r\n`;
+    const head = Buffer.from(`${field("chat_id", this.settings.telegram.channelId)}${field("caption", caption)}--${boundary}\r\n`
+      + `Content-Disposition: form-data; name="document"; filename="${name}"\r\nContent-Type: application/octet-stream\r\n\r\n`);
+    const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
+    const url = new URL(this.address(`/bot${this.settings.telegram.token}/sendDocument`));
+    const { promise, resolve, reject } = Promise.withResolvers<Answer>();
+    let connected = false, done = false, wake = () => {};
+    const outgoing = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, {
+      method: "POST", agent: false, headers: { "Content-Type": `multipart/form-data; boundary=${boundary}`, "Content-Length": head.length + upload.size + tail.length },
+    });
+    const finish = (settle: () => void) => {
+      done = true;
+      settle();
+      wake();
+    };
+    outgoing.setTimeout(IDLE_MS, () => outgoing.destroy(new Error("timeout")));
+    outgoing.on("error", (error: NodeJS.ErrnoException) => {
+      const neverSent = !connected && ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "ConnectionRefused", "FailedToOpenSocket"].includes(error.code ?? "");
+      finish(() => reject(neverSent ? new ConnectError() : error));
+    });
+    outgoing.on("drain", () => wake());
+    outgoing.on("response", (incoming) => {
+      connected = true;
+      let text = "";
+      incoming.setEncoding("utf8");
+      incoming.on("data", (part: string) => (text += part));
+      incoming.on("error", (error) => finish(() => reject(error)));
+      incoming.on("end", () => {
+        let body: unknown = {};
+        try {
+          body = JSON.parse(text);
+        } catch {
+          // Not an API answer; the status decides.
+        }
+        finish(() => resolve({ status: incoming.statusCode!, body }));
+        outgoing.destroy(); // After an early refusal, the rest of the blob is not needed.
+      });
+    });
+    const write = async (data: Bytes) => {
+      // Racing against the reply instead would tie every piece to it, and keep the whole chunk in memory.
+      if (!done && !outgoing.write(data)) await new Promise<void>((resume) => (wake = resume));
+    };
+    const writer = (async () => {
+      try {
+        await write(head);
+        for await (const piece of upload.read()) {
+          if (done) return;
+          await write(piece);
+        }
+        if (!done) outgoing.end(tail);
+      } catch (error) {
+        finish(() => reject(new SourceError(error)));
+        outgoing.destroy();
+      }
+    })();
+    // A resend starts over with the same source, so this attempt has to be done with it first.
+    return promise.finally(() => writer);
   }
 
   // --- A self-hosted Bot API server in --local mode stores files on disk ---
@@ -201,3 +289,13 @@ export class Telegram {
     }
   }
 }
+
+/** The blob could not be read here. Nothing is wrong with Telegram. */
+class SourceError extends Error {
+  constructor(override readonly cause: unknown) {
+    super("The upload source failed");
+  }
+}
+
+/** No connection was made, so Telegram can't have received anything. */
+class ConnectError extends Error {}

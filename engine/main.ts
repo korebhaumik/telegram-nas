@@ -14,6 +14,7 @@ async function serve(): Promise<void> {
   if (!settings.web.auth) log.warn("Web authentication explicitly disabled; do not expose this API through a proxy");
 
   const services = createServices(settings, file.initialize());
+  services.uploads.recover();
   const app = new App(services), maintenance = new Maintenance(services);
   const stopped = new Promise<void>((resolve) => {
     for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => resolve());
