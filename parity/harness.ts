@@ -101,10 +101,18 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-// Engines are detached, so an interrupted test run must take them down itself.
+// Engines are detached, so an interrupted test run must take them down itself. `bun test`
+// never emits "exit"; there, preload.ts calls disposeAll() after the last test.
 const live = new Set<Engine>();
 process.on("exit", () => live.forEach((engine) => engine.abandon()));
 for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) process.on(signal, () => process.exit(code));
+
+/** Removes every engine that a failed or timed-out test left behind. */
+export async function disposeAll(): Promise<void> {
+  const results = await Promise.allSettled([...live].map((engine) => engine[Symbol.asyncDispose]()));
+  const errors = results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []));
+  if (errors.length) throw new AggregateError(errors, "Some engines could not be cleaned up");
+}
 
 type Child = Bun.Subprocess<"ignore", "pipe", "pipe">;
 
@@ -121,6 +129,8 @@ export class Engine implements AsyncDisposable {
   /** May be changed while the engine is stopped, to hand the vault to another one. */
   command = engineCommand();
   private child: Child | null = null;
+  private readonly commands = new Set<Child>();
+  private abandoned = false;
   private output = "";
 
   constructor(private readonly overrides: Settings = {}) {
@@ -178,9 +188,10 @@ export class Engine implements AsyncDisposable {
   /** Runs an offline command, such as `audit`, on this vault. */
   async cli(...args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
     const child = this.spawn(await freePort(), args, false);
+    this.commands.add(child);
     const [stdout, stderr, code] = await Promise.all([
       new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
-    ]);
+    ]).finally(() => this.commands.delete(child));
     return { code, stdout, stderr };
   }
 
@@ -197,18 +208,27 @@ export class Engine implements AsyncDisposable {
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
-    await this.kill();
-    this.abandon();
+    this.abandoned = true;
+    try {
+      const commands = [...this.commands];
+      for (const child of commands) this.signal(child, "SIGKILL");
+      await Promise.all([this.kill(), ...commands.map((child) => child.exited)]);
+    } finally {
+      this.abandon();
+    }
   }
 
   /** Last-resort synchronous cleanup. Tests use `await using` instead. */
   abandon(): void {
-    if (this.child) this.signal(this.child, "SIGKILL");
+    this.abandoned = true;
+    for (const child of [this.child, ...this.commands]) if (child) this.signal(child, "SIGKILL");
     live.delete(this);
     rmSync(this.root, { recursive: true, force: true });
   }
 
   private spawn(port: number, args: string[], record = true): Child {
+    // A start that was still pending must not bring the process or the vault back.
+    if (this.abandoned) throw new Error("The engine was abandoned");
     const env = engineSettings(this.root, port, this.overrides);
     for (const folder of ["tmp", "vault", "cache", "sync"]) {
       mkdirSync(join(this.root, folder), { recursive: true });

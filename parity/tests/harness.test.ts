@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertThrowaway, Engine, engineCommand, engineSettings, type Settings } from "../harness";
@@ -62,6 +62,51 @@ describe("engine process", () => {
   test("a failed start reports the engine's own error", async () => {
     await expect(Engine.start({ TELEGRAM_CHANNEL_ID: "@not-numeric" })).rejects.toThrow(/exited while starting[\s\S]*numeric Telegram channel ID/);
   }, 60_000);
+});
+
+describe("last-resort cleanup", () => {
+  const alive = (pid: number) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+
+  test("a failing test run leaves no engine process or vault behind", async () => {
+    const sandbox = realpathSync(mkdtempSync(join(tmpdir(), "parity-cleanup-")));
+    const pidFile = join(sandbox, "pids");
+    writeFileSync(pidFile, "");
+    const pids = () => readFileSync(pidFile, "utf8").split("\n").filter(Boolean).map(Number);
+    try {
+      // Every engine process records its PID, then becomes the real engine.
+      const command = ["/bin/sh", "-c", `echo $$ >> '${pidFile}'; exec "$0" "$@"`, ...engineCommand()];
+      const run = Bun.spawn([process.execPath, "test", "./tests/fixtures/leaky.ts"], {
+        cwd: join(import.meta.dir, ".."),
+        env: { ...process.env, TMPDIR: sandbox, ENGINE_CMD: JSON.stringify(command) },
+        stdin: "ignore", stdout: "ignore", stderr: "pipe",
+      });
+      const [stderr, code] = await Promise.all([new Response(run.stderr).text(), run.exited]);
+      expect(code).toBe(1);
+      expect(stderr).toContain("fails on purpose");
+      expect(pids()).toHaveLength(3);
+      for (let wait = 0; wait < 40 && pids().some(alive); wait++) await Bun.sleep(50);
+      expect(pids().filter(alive)).toEqual([]);
+      expect(readdirSync(sandbox)).toEqual(["pids"]);
+    } finally {
+      for (const pid of pids().filter(alive)) process.kill(pid, "SIGKILL");
+      rmSync(sandbox, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("an engine abandoned while starting does not spawn", async () => {
+    const engine = new Engine();
+    const starting = engine.start();
+    engine.abandon();
+    await expect(starting).rejects.toThrow("The engine was abandoned");
+    expect(engine.running).toBe(false);
+    expect(existsSync(engine.root)).toBe(false);
+  });
 });
 
 describe("safety guard", () => {
