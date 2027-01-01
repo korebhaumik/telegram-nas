@@ -1,0 +1,182 @@
+# Plan: port the engine from Python to Bun
+
+Status: accepted 2027-01-01, against `3d1fc26`. Stage 1 is in progress. No engine code has been written.
+
+**Goal:** replace `nas-engine/` with a Bun 1.5 engine that opens existing vaults unchanged. The gains are lower memory, one language and a single executable. Faster transfers are not a goal.
+
+**Approach:** pin down today's behaviour with tests that run against either engine, then port in order of risk: formats, reads, writes, recovery. Python stays in production, and stays able to reopen the vault, until the last stage.
+
+## Architecture decision
+
+**A streaming Bun engine, compiled ahead of time (AOT), with regular Bun as the fallback.**
+
+- **Streaming everywhere.** Uploads seal and send 1 MiB at a time. No code path may hold a whole 19 MiB chunk, except reading old format-1 chunks, which can only be verified whole.
+- **One source, two builds.** The same commit produces an AOT image and a regular Bun image, tagged `<version>` and `<version>-jit`. They share every stored format, so falling back means deploying the other tag on the same volume. Nothing is converted.
+- **Falling back is a manual choice**, not automatic. An engine that switched itself after a crash could hide a data bug.
+- **Both builds must pass every gate.** An untested fallback is not a fallback. AOT is still labelled experimental in Bun's docs, so a failure in AOT alone ships the regular build rather than blocking the port.
+- **Code must suit AOT:** no `eval`, no loading code from disk at run time, and settings files read explicitly. CI runs `bun check --aot`.
+- **AOT builds only for the machine it runs on**, so the image is built on Linux amd64, as CI already does.
+
+Resending after a rate limit needs care when streaming: reread the same 1 MiB segments and reseal them with the **same key and nonce**, which gives identical bytes. If the source bytes could have changed, start the chunk again with a new nonce. Reusing a nonce with different data would break the encryption.
+
+## Memory test result (2027-01-01)
+
+Peak memory in a 512 MB, 1 CPU Linux container during three simultaneous 95 MiB uploads, then three uncached downloads. Each figure is the median of three fresh runs, taking the worst phase of each run.
+
+| Version | Peak | Against Python today |
+| --- | --- | --- |
+| Python today | 251 MiB | |
+| Bun, same design | 382 MiB | 52% more |
+| Bun AOT, same design | 390 MiB | 55% more |
+| **Python, streaming uploads** | **133 MiB** | **47% less** |
+| Bun, streaming uploads | 88 MiB | 65% less |
+| Bun AOT, streaming uploads | 67 MiB | 73% less |
+
+"Streaming" means sealing and sending 1 MiB at a time instead of holding whole 19 MiB chunks.
+
+- **The design matters more than the language.** Porting the current design makes peak memory worse.
+- **Streaming in Python gets most of the saving** without touching stored formats or moving any data.
+- **The Bun figures are a best case.** That program has only uploads and downloads: no WebDAV, bot, watcher or maintenance. Python ran the whole engine.
+- **Limits of the test:** arm64 rather than production's amd64, fake Telegram receiving at about 20 MB/s, resumable uploads only, and no format-1 files.
+
+**Decision:** port anyway, for lower memory than streaming Python plus one language and a single executable. Streaming uploads in the Python engine remains a cheap fallback if the port stops.
+
+The benchmark and the WebDAV spike mentioned below were throwaway code and are not in this repository.
+
+## Rules for the whole port
+
+1. **No schema or format changes** until Python is removed. This is what makes rollback possible.
+2. **One engine per vault.** Bun takes the same lock file as Python, so the two can never run together.
+3. **Never test on the real vault.** Use fixtures and mock Telegram. The one exception is the read-only check on a copy in stage 3.
+4. **A behaviour difference is a bug** unless it is listed under "Accepted differences" below.
+5. Every invariant in `AGENTS.md` applies to the Bun engine from its first PR.
+
+## What we already know
+
+Checked on macOS with fake data and Bun 1.5.0:
+
+| Question | Result |
+| --- | --- |
+| Can Bun read Python's data? | Yes: format 1, format 2, wrapped keys, password check and backup manifest. All 6 tampered segments were rejected. |
+| Can Python read Bun's data? | Yes: `audit --remote` reports no issues and the file's hash matches. |
+| Can they share the vault lock? | Yes, using `flock` through `bun:ffi`. Each refuses while the other holds it, in regular and AOT builds. |
+| Does WebDAV work? | 67 of 67 protocol checks pass. On a real macOS mount, 24 of 26 pass; the other 2 appear to be macOS client limits. Finder was confirmed by hand. The mount tests ran with login off. |
+| Does AOT run it? | Yes, the WebDAV spike ran without code changes. |
+| Can `Bun.serve` stream downloads? | **Not acceptably.** It drops `Content-Length` on streams. `node:http` keeps it. |
+| Can Bun parse large form uploads? | **Not with `formData()`.** A 381 MiB file added 763 MiB of memory. A streaming parser is required. |
+
+**Not checked yet:** WebDAV and the vault lock on Linux, real Telegram, and Finder signing in with a password.
+
+## Compatibility traps
+
+Each of these needs a parity test before the code that touches it is ported.
+
+| Area | What must match |
+| --- | --- |
+| Pinned metadata | Python compares `crypto_parameters` and `storage_identity` as exact strings with sorted keys and `", "` / `": "` separators. `JSON.stringify` writes them differently, which would stop Python from starting. Write Python's form. |
+| Chunk hash | `file_chunks.sha256_hash` covers the plaintext, not the encrypted payload. |
+| Password check | Always 100,000 PBKDF2 iterations, whatever the vault's own setting is. |
+| Timestamps | Stored as text, `YYYY-MM-DD HH:MM:SS.ffffff` in UTC, and compared as text. |
+| Integers | IDs can exceed JavaScript's safe range. Refuse to start rather than round. |
+| Names | Python counts code points and JavaScript counts UTF-16 units, so the 1,024-character path limit differs for emoji. The engine does not normalize Unicode; the spike does, and that must not carry over. |
+| Settings | Lists are JSON, and `NAS_ENV_FILE` picks the file. AOT builds do not load `.env` themselves. `CORS_ORIGIN_REGEX` uses Python syntax and must match the whole origin. |
+| Cancellation | Python relies on `finally` and `asyncio.shield` to release leases and abort jobs. JavaScript promises are not cancelled, so every path needs an explicit abort signal and cleanup. |
+| Transactions | `bun:sqlite` is synchronous. Keep each write in one `BEGIN IMMEDIATE` transaction with **no `await` inside**. Telegram calls happen outside it, and cleanup rechecks references just before each delete. |
+| Proxy addresses | Uvicorn implements `FORWARDED_ALLOW_IPS` today. The login limiter depends on it, so Bun must do the same. |
+| WebDAV login | WsgiDAV accepts Basic and Digest, and offers Digest by default, so Finder probably uses it today. The spike only handles Basic, so Bun needs Digest added. |
+
+## Stages
+
+Each numbered item is one PR. Each stage has a gate, and work stops if the gate fails.
+
+### Stage 1: parity tests
+
+Worth merging even if the port is dropped: it also covers the Python engine.
+
+The suite lives in `parity/`, is written with `bun test`, and only talks to an engine as a separate process. `ENGINE_CMD` chooses which engine to start, each run using a temporary vault and a random port. It never imports engine code.
+
+1. **Harness and CI job.** Start and stop an engine, force-kill it, and refuse to run unless the vault is temporary and the settings are fake.
+2. **Fake Telegram server.** A small HTTP server used through `TELEGRAM_API_BASE_URL`. It can rate-limit, drop a reply after accepting a file, cut a download short or refuse a delete. Mock mode can't simulate these. A custom URL also switches off the engine's hosted-API rules, so those keep separate tests.
+3. **API contract.** Files, trash, search, moves, ranges, `If-Range`, revision pins, error bodies and response headers.
+4. **Auth contract.** Origins, host names, token scopes, login limits, proxy addresses, and rejection before the body is read.
+5. **WebDAV contract.** Adapt the WebDAV spike's protocol checks and record what Python really does, including Digest and metadata files.
+6. **Golden vaults.** Small vaults generated by Python with a fake password: each encryption mode, both chunk formats, an old schema needing migration, and backup manifests.
+7. **Crash and race tests.** Kill the engine after each upload step; overwrite during a read; cancel during publish. Afterwards, `audit --remote` must be clean and the old file intact.
+
+Of the 119 existing Python tests, 68 are in files that already use HTTP at least partly, so start there. The rest test internals; port those with the module they cover.
+
+**Gate:** the suite passes on Python, and deliberately breaking five invariants (for example, skipping the lease check) makes it fail each time.
+
+### Stage 2: foundations
+
+The new engine goes in `engine/`, pinned to Bun 1.5.0. From item 9 on, CI runs each test against both builds.
+
+8. **Measure first.** Done, see the result above. Compare any later build with *streaming* Python, not with Python today.
+9. **Settings, vault lock and startup guards.**
+10. **Crypto and chunk formats**, tested against the golden vaults in both directions.
+11. **Database layer**: connection settings, additive migrations, pinned facts and node IDs.
+
+**Gate:** Bun uses at least 30% less peak memory than Python in item 8. A straight port fails this. A streaming Bun port passes against streaming Python: 50% less with AOT, 34% less without. Repeat the test at the end of stage 4 with the complete engine. AOT must stay below 100 MiB and regular Bun below streaming Python's 133 MiB. Every golden vault must also open in Bun and then reopen in Python.
+
+### Stage 3: read-only engine
+
+This build contains no upload, cleanup, backup or bot code, so it cannot delete anything from Telegram.
+
+12. **HTTP server, auth and read-only API**, on `node:http`.
+13. **Read path**: cache, leases, segment streaming, format-1 prefetch and retries.
+14. **WebDAV reads**, Basic and Digest login, and static dashboard files. Check a Finder sign-in by hand.
+
+**Gate:** all read, auth and range tests pass. You then run it against a **copy** of your real database with an empty cache, and compare the hashes of a sample of files. This needs your bot token and master password, so you run it yourself.
+
+### Stage 4: writes
+
+15. **Tree changes**: create, rename, move, trash, restore and copy.
+16. **Upload pipeline**, streaming 1 MiB at a time: stage, send, publish, abort and crash recovery.
+17. **Upload routes**: resumable sessions, plus small-file uploads through a streaming form parser.
+18. **WebDAV writes and locks.**
+19. **Remote cleanup.** Kept separate because it is the only code that permanently deletes stored data.
+20. **Admin bot.**
+21. **Folder watcher.**
+
+**Gate:** the full parity suite passes, including crash tests. A randomized test then alternates Python and Bun on one fake vault, running `audit --remote` after every switch.
+
+### Stage 5: recovery
+
+22. **Backup, restore and forget-backup.**
+23. **Audit and rechunk.**
+
+**Gate:** each engine restores the other's backups, and tampered or truncated manifests are refused.
+
+### Stage 6: switch over
+
+24. **Docker images and deploy workflow.** Build both versions and publish them under separate tags at first, so the automatic deploy keeps shipping Python.
+25. **Rehearse the fallback.** On a fake vault, switch AOT to regular Bun to Python and back, with uploads in between and `audit --remote` after each switch. Compare memory, startup and sustained downloads of both builds on Linux amd64.
+26. **Switch production**, following the steps below.
+27. **Remove Python** after 30 days without a rollback. Schema changes are allowed again from here.
+
+**Switching:** stop Python, back up as described in `ARCHITECTURE.md` ("Upgrading an existing vault"), run `audit`, start Bun, run `audit` again, then test one upload, one download and one Finder copy.
+
+**Falling back:** if only AOT misbehaves, deploy the `-jit` tag. If both do, stop Bun and start the previous Python image on the same volume. Do not restore the old database: that would lose newer uploads. Practise this on a fake vault first.
+
+## When to stop
+
+- The complete engine misses its memory limits at the end of stage 4.
+- Any parity failure involving lost data, a wrong deletion or unverified plaintext can't be explained.
+- The Python engine needs large feature work at the same time. Two moving targets would undermine the parity tests.
+
+Stopping after stage 1 still leaves a better-tested Python engine. Before stage 6, production has not changed.
+
+## Accepted differences
+
+None yet. Likely candidates, to decide when the tests reach them:
+
+- The automatic `/docs` and `/openapi.json` pages from FastAPI disappear.
+- Exact wording of validation errors, as long as the status code and the `detail` field remain.
+- Guessed file types for unusual extensions.
+
+## Decisions needed
+
+| Decision | Suggested default | Needed by |
+| --- | --- | --- |
+| Can WebDAV ever drop Digest login? | No, keep both unless you only connect over HTTPS | Item 14 |
+| Write a form parser or add a dependency? | Add one small, established streaming parser | Item 17 |
