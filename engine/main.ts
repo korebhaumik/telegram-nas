@@ -8,6 +8,7 @@ import { lockVault } from "./lock";
 import { log } from "./log";
 import { Maintenance } from "./maintenance";
 import { checkExposure, loadSettings } from "./settings";
+import { Watcher } from "./watcher";
 
 async function serve(): Promise<void> {
   const settings = loadSettings();
@@ -18,7 +19,7 @@ async function serve(): Promise<void> {
   const services = createServices(settings, file.initialize());
   services.uploads.recover();
   const app = new App(services), maintenance = new Maintenance(services);
-  const bot = settings.telegram.botEnabled ? new Bot(services) : null;
+  const bot = settings.telegram.botEnabled ? new Bot(services) : null, watcher = settings.watcher.enabled ? new Watcher(services) : null;
   const stopped = new Promise<void>((resolve) => {
     for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => resolve());
   });
@@ -26,12 +27,13 @@ async function serve(): Promise<void> {
   await app.listen();
   maintenance.start();
   bot?.start();
+  watcher?.start();
   log.info(`Ready at http://${settings.host}:${settings.port} (Telegram available: ${services.state.online})`);
 
   await stopped;
   log.info("Shutting down");
   await app.close();
-  await Promise.all([maintenance.stop(), bot?.stop()]);
+  await Promise.all([maintenance.stop(), bot?.stop(), watcher?.stop()]);
   file.close();
   lock.release();
 }
