@@ -203,7 +203,7 @@ Visual design is described in `DESIGN.md`.
 - **Frontend:** `cd frontend && bun run test && bun run typecheck && bun run lint && bun run build:export`. Tests use Bun with jsdom.
 - **Parity:** `cd parity && bun run typecheck && bun run test`. Starts an engine as a separate process on a temporary vault, and can stop it, kill it and audit what is left. The harness refuses settings that could reach a real vault, bot or network. `fake-telegram.ts` stands in for the Bot API and can rate-limit, lose replies, cut or corrupt downloads and refuse deletions. `ENGINE_CMD` selects the engine.
 - **Bun engine:** `cd engine && bun run ci`. Type checks, unit tests and, as soon as it serves requests, the parity tests against both the AOT and the regular build.
-- **CI:** `test.yml` runs all suites plus `compileall` on every PR and push to `main`. `docker-publish.yml` builds `nas-engine/` and pushes timestamped and `latest` tags to Docker Hub. `deploy-northflank.yml` then deploys that tag.
+- **CI:** `test.yml` runs all suites plus `compileall` on every PR and push to `main`. `docker-publish.yml` builds `nas-engine/` and pushes timestamped and `latest` tags to Docker Hub. `docker-publish-bun.yml` does the same for `engine/`: `bun-<time>` is the AOT build and `bun-<time>-jit` the regular one. `deploy-northflank.yml` then deploys the engine named by the repository variable `NORTHFLANK_ENGINE`: `python` (the default), `bun` or `bun-jit`.
 
 Automated tests don't certify live Telegram behavior or real Finder interoperability. `docs/SAFETY_FIXES.md` lists the manual acceptance checks still outstanding.
 
