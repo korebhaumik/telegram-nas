@@ -1,4 +1,4 @@
-/** WebDAV for Finder, Windows and rclone: finding and reading files. */
+/** WebDAV for Finder, Windows and rclone: finding and reading files. webdav-write.ts holds what changes them. */
 import type { Services } from "./app";
 import { DavAuth } from "./digest";
 import { VaultError } from "./errors";

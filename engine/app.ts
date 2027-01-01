@@ -18,7 +18,8 @@ import type { Settings } from "./settings";
 import { Dashboard } from "./static";
 import { Telegram, TelegramError } from "./telegram";
 import { Uploads } from "./uploads";
-import { WebDav } from "./webdav";
+import type { WebDav } from "./webdav";
+import { WritableDav } from "./webdav-write";
 
 export interface Services {
   settings: Settings;
@@ -89,9 +90,9 @@ export class App {
     addUploadRoutes(api, this.services);
 
     const { webdav } = settings;
-    const dav = webdav.enabled ? new WebDav(this.services, webdav.mount.replace(/\/+$/, "")) : null;
+    const dav: WebDav | null = webdav.enabled ? new WritableDav(this.services, webdav.mount.replace(/\/+$/, "")) : null;
     if (webdav.enabled && webdav.standalone) {
-      const standalone = new WebDav(this.services, "");
+      const standalone = new WritableDav(this.services, "");
       await this.serve("127.0.0.1", webdav.port, (exchange) => standalone.handle(exchange)).catch((error) => log.error(`Failed to start standalone WebDAV: ${messageOf(error)}`));
     }
 

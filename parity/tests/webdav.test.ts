@@ -10,14 +10,13 @@ import { request } from "node:http";
 import { connect } from "node:net";
 import { Client } from "../client";
 import { FakeTelegram } from "../fake-telegram";
-import { Engine, engineCommand } from "../harness";
+import { Engine } from "../harness";
+import { fixedInPort } from "../known-bugs";
 
 const USER = "nasuser", PASSWORD = "parity-fake-webdav-password";
 const LOGIN = { Authorization: `Basic ${btoa(`${USER}:${PASSWORD}`)}` };
 /** The standard asks for 201 when COPY or MOVE creates something; Python always says 204. */
 const MADE = [201, 204];
-/** For known bugs of the Python engine. Its replacement must not have them, so there the test has to pass. */
-const fixedInPort = engineCommand().some((part) => part.endsWith("main.py")) ? test.todo : test;
 
 interface Reply {
   status: number;
@@ -149,7 +148,7 @@ describe("discovery", () => {
     expect(node.name).toBe(name);
     expect(file!.found).toMatchObject({
       displayname: "a b&amp;é#1.txt", resourcetype: "", getcontentlength: "5", getcontenttype: "text/x-test",
-      creationdate: node.created_at.replace(/\.\d+\+00:00$/, "Z"), getlastmodified: new Date(node.updated_at).toUTCString(),
+      creationdate: node.created_at.replace(/(\.\d+)?\+00:00$/, "Z"), getlastmodified: new Date(node.updated_at).toUTCString(),
     });
     expect(file!.found.getetag).toContain(`${node.id}-0-${node.sha256_hash}`);
     for (const entry of [self!, file!]) expect(entry.found.supportedlock).toContain("exclusive");
@@ -318,6 +317,15 @@ describe("uploads cut off partway", () => {
     const body = kind === "length" ? PART : `${PART.length.toString(16)}\r\n${PART}\r\n`;
     return cut(own, `PUT /webdav/Inbox/${name} HTTP/1.1\r\n${size}`, body, ending);
   }), 60_000);
+
+  // Finder announces the size of a chunked upload in a header of its own.
+  fixedInPort("are noticed when they end properly but too early", async () => {
+    const path = `${await folder()}/f`;
+    await status("PUT", path, {}, "one");
+    const answer = await raw(engine, `PUT /webdav${path} HTTP/1.1\r\nTransfer-Encoding: chunked\r\nX-Expected-Entity-Length: 9`, "3\r\ntwo\r\n0\r\n\r\n");
+    expect(answer).toStartWith("HTTP/1.1 400");
+    expect(await read(path)).toBe("one");
+  });
 
   test("keep the old file in dashboard uploads", () => survives(["length", "chunked"], (own, kind, name, ending) => {
     const form = `--b\r\nContent-Disposition: form-data; name="parent_path"\r\n\r\n/Inbox\r\n--b\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\n\r\n${PART}`;
