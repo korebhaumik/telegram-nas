@@ -144,7 +144,7 @@ This build contains no upload, cleanup, backup or bot code, so it cannot delete 
 ### Stage 5: recovery
 
 22. **Backup, restore and forget-backup.**
-23. **Audit and rechunk.**
+23. **Audit and rechunk.** Built right after item 16 instead: the tests of every later item end with an audit.
 
 **Gate:** each engine restores the other's backups, and tampered or truncated manifests are refused.
 
@@ -183,6 +183,7 @@ Differences in the Bun engine that no client depends on:
 - WebDAV errors are JSON, like those of the API. Digest nonces expire after a while, which clients renew by themselves.
 - WebDAV downloads carry the same `nosniff` and sandbox headers as API downloads.
 - Changes inside a folder no longer update the modification time of `/` itself.
+- Offline commands refuse unknown options instead of ignoring them.
 
 Likely candidates, to decide when the tests reach them:
 
