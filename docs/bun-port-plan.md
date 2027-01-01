@@ -1,10 +1,10 @@
 # Plan: port the engine from Python to Bun
 
-Status: accepted 2027-01-01, against `3d1fc26`. Stage 1 is in progress. No engine code has been written.
+Status: **finished on 2027-01-01.** This is a record of the port, which was planned against `3d1fc26`. The Python engine it describes as current is gone from the repository.
 
 **Goal:** replace `nas-engine/` with a Bun 1.5 engine that opens existing vaults unchanged. The gains are lower memory, one language and a single executable. Faster transfers are not a goal.
 
-**Approach:** pin down today's behaviour with tests that run against either engine, then port in order of risk: formats, reads, writes, recovery. Production switched to the Bun AOT build on January 1, 2027 (item 26). Python stays able to reopen the vault until item 27.
+**Approach:** pin down today's behaviour with tests that run against either engine, then port in order of risk: formats, reads, writes, recovery. Production switched to the Bun AOT build on January 1, 2027 (item 26).
 
 ## Architecture decision
 
@@ -172,11 +172,11 @@ Peak is the engine process's highest resident memory, as the median of three fre
     - **Checked:** Bun's `audit --remote`, on a temporary copy of the live database, verified all 10 files that have stored data. It reported two trashed files without any chunks, and Python's `audit` reports the same two. Falling back to Python and returning to Bun both worked. The owner then tried the live site and reported that it all works.
     - **Different from the steps:** Northflank's free plan has no volume backups, so the backup is a verified copy of the database in `/app/data/before-bun-2027-01-01`. It does not protect against losing the volume. The audits ran on copies, next to the running engine.
     - **Memory:** 96 MB shortly after starting, against 188 MB for Python.
-27. **Remove Python** after 30 days without a rollback, so on January 31, 2027 at the earliest. Schema changes are allowed again from here.
+27. **Remove Python.** Planned for 30 days after the switch. The owner decided on January 1, 2027 to do it right away, so the live engine had little time to prove itself first. Keep schema changes additive for as long as the old Python image may be needed.
 
 **Switching:** set `NORTHFLANK_ENGINE` to `bun`, so that later builds of Python no longer deploy. Check that the Northflank service does not override the start command with `python main.py`. Then stop Python, back up as described in `ARCHITECTURE.md` ("Upgrading an existing vault"), run `audit`, start Bun, run `audit` again, then test one upload, one download and one Finder copy.
 
-**Falling back:** if only AOT misbehaves, deploy the `-jit` tag by hand and set `NORTHFLANK_ENGINE` to `bun-jit`. If both do, set it to `python`, stop Bun and start the previous Python image on the same volume. Do not restore the old database: that would lose newer uploads. Practise this on a fake vault first.
+**Falling back:** if only AOT misbehaves, deploy the `-jit` tag by hand and set `NORTHFLANK_ENGINE` to `bun-jit`. If both do, set it to `hold`, so that new builds don't deploy, and deploy the last Python image, `2027-01-01-14-17`, by hand on the same volume. Do not restore the old database: that would lose newer uploads. Practise this on a fake vault first.
 
 ## When to stop
 

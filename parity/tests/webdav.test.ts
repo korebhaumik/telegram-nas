@@ -1,8 +1,8 @@
 /**
  * WebDAV as Finder, Windows and rclone use it. Recorded from the Python engine, which relies on WsgiDAV.
  *
- * Where Python departs from the standard without harm, either answer passes (see MADE). Where it is wrong,
- * the test holds the right behaviour: a todo for Python, but mandatory for every other engine (see fixedInPort).
+ * Where Python departed from the standard without harm, either answer passes (see MADE). Where it was wrong,
+ * the test holds the right behaviour.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
@@ -11,11 +11,10 @@ import { connect } from "node:net";
 import { Client } from "../client";
 import { FakeTelegram } from "../fake-telegram";
 import { Engine } from "../harness";
-import { fixedInPort } from "../known-bugs";
 
 const USER = "nasuser", PASSWORD = "parity-fake-webdav-password";
 const LOGIN = { Authorization: `Basic ${btoa(`${USER}:${PASSWORD}`)}` };
-/** The standard asks for 201 when COPY or MOVE creates something; Python always says 204. */
+/** The standard asks for 201 when COPY or MOVE creates something; Python always said 204. */
 const MADE = [201, 204];
 
 interface Reply {
@@ -311,15 +310,15 @@ describe("uploads cut off partway", () => {
     expect(await own.audit()).toEqual([]);
   }
 
-  // The Python engine publishes whatever arrived, then deletes the old version from Telegram.
-  fixedInPort("keep the old file over WebDAV", () => survives(["length", "chunked", "finder"], (own, kind, name, ending) => {
+  // The former Python engine published whatever arrived, then deleted the old version from Telegram.
+  test("keep the old file over WebDAV", () => survives(["length", "chunked", "finder"], (own, kind, name, ending) => {
     const size = { length: `Content-Length: ${SIZE}`, chunked: "Transfer-Encoding: chunked", finder: `Transfer-Encoding: chunked\r\nX-Expected-Entity-Length: ${SIZE}` }[kind]!;
     const body = kind === "length" ? PART : `${PART.length.toString(16)}\r\n${PART}\r\n`;
     return cut(own, `PUT /webdav/Inbox/${name} HTTP/1.1\r\n${size}`, body, ending);
   }), 60_000);
 
   // Finder announces the size of a chunked upload in a header of its own.
-  fixedInPort("are noticed when they end properly but too early", async () => {
+  test("are noticed when they end properly but too early", async () => {
     const path = `${await folder()}/f`;
     await status("PUT", path, {}, "one");
     const answer = await raw(engine, `PUT /webdav${path} HTTP/1.1\r\nTransfer-Encoding: chunked\r\nX-Expected-Entity-Length: 9`, "3\r\ntwo\r\n0\r\n\r\n");
@@ -476,8 +475,8 @@ describe("locks", () => {
     expect(await status("PUT", path, {}, "y")).toBe(204);
   });
 
-  // The Python engine reports the file as locked, yet deletes it with everything else.
-  fixedInPort("on a file stop its folder from being deleted", async () => {
+  // The former Python engine reported the file as locked, yet deleted it with everything else.
+  test("on a file stop its folder from being deleted", async () => {
     const path = await folder();
     await status("PUT", `${path}/f`, {}, "x");
     await locked(`${path}/f`);
@@ -485,8 +484,8 @@ describe("locks", () => {
     expect(await read(`${path}/f`)).toBe("x");
   });
 
-  // The Python engine answers 500, but still records a lock that blocks the name.
-  fixedInPort("can reserve a name that does not exist yet", async () => {
+  // The former Python engine answered 500, but still recorded a lock that blocked the name.
+  test("can reserve a name that does not exist yet", async () => {
     const path = `${await folder()}/new`, reply = await lock(path);
     expect(reply.status).toBe(201);
     expect(await status("PUT", path, {}, "x")).toBe(423);
@@ -513,8 +512,8 @@ describe("operating system files", () => {
     expect((await list(path)).map((entry) => entry.found.displayname)).toEqual([path.slice(1), ".hidden"]);
   });
 
-  // The Python engine answers 500, because the placeholder is still there afterwards.
-  fixedInPort("can be deleted", async () => {
+  // The former Python engine answered 500, because the placeholder was still there afterwards.
+  test("can be deleted", async () => {
     expect(await status("DELETE", `${await folder()}/.DS_Store`)).toBe(204);
   });
 });

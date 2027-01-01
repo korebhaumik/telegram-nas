@@ -1,4 +1,4 @@
-/** One engine per vault: the same flock on the same file as the Python engine, so they also exclude each other. */
+/** One engine per vault, whatever its version: a flock on a file next to the database. */
 import { dlopen } from "bun:ffi";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";

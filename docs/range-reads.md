@@ -70,7 +70,7 @@ Every ranged body matched the corresponding bytes of the full download. So follo
 To repeat the check on another host:
 
 ```sh
-cd nas-engine
+cd engine
 FILE_ID=$(sqlite3 data/telegram_nas.db "SELECT tg_file_id FROM file_chunks LIMIT 1")
 TOKEN=$(grep '^TELEGRAM_BOT_TOKEN=' .env | cut -d= -f2- | tr -d '"')
 FILE_PATH=$(curl -s "https://api.telegram.org/bot$TOKEN/getFile?file_id=$FILE_ID" | python3 -c 'import sys,json; print(json.load(sys.stdin)["result"]["file_path"])')

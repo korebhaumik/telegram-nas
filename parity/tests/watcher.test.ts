@@ -4,7 +4,6 @@ import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync
 import { join } from "node:path";
 import { Client } from "../client";
 import { Engine } from "../harness";
-import { fixedInPort } from "../known-bugs";
 
 /** An engine that watches a folder holding `files`. */
 async function setup(files: Record<string, string>) {
@@ -69,8 +68,8 @@ describe.concurrent("the folder watcher", () => {
     expect([await content("/edited"), await content("/deleted"), await content("/removed")]).toEqual(["remote", "remote", null]);
   }, 90_000);
 
-  // The Python engine takes a folder that disappeared, such as an unplugged drive, for an empty one.
-  fixedInPort("keeps everything when the whole folder is missing", async () => {
+  // The former Python engine took a folder that disappeared, such as an unplugged drive, for an empty one.
+  test("keeps everything when the whole folder is missing", async () => {
     await using env = await setup({ "a.txt": "one" });
     const { engine, folder, until, content } = env;
     await until("the first copy", async () => (await content("/a.txt")) === "one");

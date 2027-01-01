@@ -1,5 +1,7 @@
 # Remediation status and release checklist
 
+> This checklist records work on the former Python engine, so its file names are from before the move to Bun. The behaviour it describes is now checked by `parity/`.
+
 This implementation addresses the main audit categories. It is a substantial safety refactor, not a claim that every possible defect is gone.
 
 ## Implemented

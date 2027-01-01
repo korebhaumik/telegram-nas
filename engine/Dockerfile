@@ -14,14 +14,14 @@ FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 
-# The same user and volume as the Python image, so either one can open the vault the other leaves.
+# Existing volumes belong to this user, so its number must not change.
 RUN groupadd --system --gid 10001 nas \
     && useradd --system --uid 10001 --gid nas --home-dir /app --no-create-home nas
 WORKDIR /app
 RUN mkdir -p /app/data/cache && chown -R nas:nas /app/data
 COPY --from=build /telegram-nas /usr/local/bin/telegram-nas
 
-# The Python image finds these next to main.py. A compiled engine has no such folder.
+# A compiled engine has no folder of its own to look in.
 ENV DATABASE_URL="sqlite+aiosqlite:////app/data/telegram_nas.db" \
     CACHE_DIR="/app/data/cache" \
     SERVER_HOST="0.0.0.0" \

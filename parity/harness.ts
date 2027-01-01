@@ -1,9 +1,9 @@
 /**
  * Runs an engine as a separate process on a throwaway vault.
  *
- * The suite is the contract between the Python engine and its Bun replacement, so nothing
- * here may import engine code. ENGINE_CMD picks the engine (a JSON array or a plain command
- * line, with absolute paths); the default is the Python engine in this repository.
+ * The suite is the contract that every version of the engine must keep, so nothing here may
+ * import engine code. ENGINE_CMD picks the engine (a JSON array or a plain command line, with
+ * absolute paths); the default runs engine/ from source.
  */
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
@@ -34,8 +34,7 @@ export function engineCommand(raw = process.env.ENGINE_CMD): string[] {
     }
     return command as string[];
   }
-  const venv = join(REPO, "nas-engine/.venv/bin/python");
-  return [existsSync(venv) ? venv : "python3", join(REPO, "nas-engine/main.py")];
+  return [process.execPath, "--no-env-file", join(REPO, "engine/main.ts")];
 }
 
 /** The complete environment of an engine. Nothing is inherited except PATH. */

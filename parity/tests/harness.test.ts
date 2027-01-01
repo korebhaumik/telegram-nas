@@ -164,5 +164,5 @@ test("ENGINE_CMD accepts a command line or a JSON array", () => {
   expect(engineCommand("/opt/engine --flag")).toEqual(["/opt/engine", "--flag"]);
   expect(engineCommand('["/opt/my engine"]')).toEqual(["/opt/my engine"]);
   expect(() => engineCommand("[1]")).toThrow("ENGINE_CMD");
-  expect(engineCommand("").at(-1)).toEndWith("nas-engine/main.py");
+  expect(engineCommand("").at(-1)).toEndWith("engine/main.ts");
 });

@@ -1,7 +1,7 @@
 name: Build and Push Bun Engine
 
-# Publishes the AOT build as `bun-<time>` and the regular build as `bun-<time>-jit`. It never touches
-# `latest`, which is the Python engine. deploy-northflank.yml decides whether a build is deployed.
+# Publishes the AOT build as `bun-<time>` and the regular build as `bun-<time>-jit`. Tags without `bun-`,
+# and `latest`, are the former Python engine. deploy-northflank.yml decides whether a build is deployed.
 on:
   push:
     branches:
@@ -25,18 +25,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Check that there is an engine to build
+      - name: Name the build
         id: engine
-        run: |
-          if [ -f engine/main.ts ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-            echo "tag=bun-$(date +'%Y-%m-%d-%H-%M')" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::engine/main.ts does not exist yet, so there is nothing to build."
-          fi
+        run: echo "tag=bun-$(date +'%Y-%m-%d-%H-%M')" >> "$GITHUB_OUTPUT"
 
       - name: Log in to Docker Hub
-        if: steps.engine.outputs.ready
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -44,7 +37,6 @@ jobs:
 
       # AOT compiles for the machine it runs on. This runner is linux/amd64, like production.
       - name: Build both versions
-        if: steps.engine.outputs.ready
         env:
           TAG: ${{ steps.engine.outputs.tag }}
         run: |
@@ -52,7 +44,6 @@ jobs:
           docker build --platform linux/amd64 --build-arg COMPILE_FLAGS=--no-aot -t "$IMAGE:$TAG-jit" engine
 
       - name: Start each image before publishing it
-        if: steps.engine.outputs.ready
         env:
           TAG: ${{ steps.engine.outputs.tag }}
         run: |
@@ -69,7 +60,6 @@ jobs:
           done
 
       - name: Push both versions
-        if: steps.engine.outputs.ready
         env:
           TAG: ${{ steps.engine.outputs.tag }}
         run: |
@@ -78,7 +68,6 @@ jobs:
           echo "$TAG" > docker-tag.txt
 
       - name: Upload Tag Artifact
-        if: steps.engine.outputs.ready
         uses: actions/upload-artifact@v4
         with:
           name: docker-tag
